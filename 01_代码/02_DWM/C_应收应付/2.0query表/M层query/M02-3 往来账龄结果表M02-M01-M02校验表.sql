@@ -38,7 +38,7 @@
                               THEN 100
                           ELSE 1
                       END AS RATE
-        FROM TGK_FIMA_HISENSE.SQF_TEST B
+        FROM TGK_FIMA_HISENSE.DWD_FI_MR_SAP_TCURR_DD B
       WHERE B.KURST = 'M'
         AND TO_CHAR(99999999 - B.GDATU) = TO_CHAR(
               TRUNC(
