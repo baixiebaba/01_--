@@ -1,9 +1,9 @@
 /*******************************************************************************
  *                                  脚本说明
  *-----------------------------------------------------------------------------
- * 最后更新时间：20261126 19:30
- * 本次修改：ALTER BY 20261126 19:30 SHIQINGFENG.EX 新增
- * 上次修改：
+ * 最后更新时间：20261130 15:45
+ * 本次修改：ALTER BY 20261130 15:45 SHIQINGFENG.EX 未清项目改读BSEG落表结果，detail不再关联BSID/BSIK实时表。
+ * 上次修改：ALTER BY 20261126 19:30 SHIQINGFENG.EX 新增
  *
  * 脚本名称  ：dwd_fi_mr_arap_detail_mi.sql
  * 功能描述  ：装载往来账龄明细及账龄相关辅助来源数据。
@@ -19,6 +19,7 @@
  *             两文件必须同步维护：任何业务逻辑改动都要同时改。
  *
  * 修改历史：
+ *   ALTER BY 20261130 15:45 SHIQINGFENG.EX 未清项目改读BSEG落表结果，detail不再关联BSID/BSIK实时表。
  *   ALTER BY 20261126 19:30 SHIQINGFENG.EX 新增
  ******************************************************************************/
 -- 业务输入：运行月份基准日，格式YYYYMMDD，约定为参数月01日。
@@ -515,7 +516,8 @@ src_cepct AS (
     SELECT 'S810' AS system_src, prctr, spras, ktext
       FROM ods.odss810_cepct
 ),
--- 客户与供应商已清及本月未清项目：改读BSEG落表结果，避免detail脚本重复扫描六套BSEG视图。
+-- 客户与供应商已清、本月未清及提前回款项目：改读BSEG落表结果，避免detail脚本重复扫描六套BSEG视图。
+-- ALTER BY 20261130 15:45 SHIQINGFENG.EX src_bsad只取BSEG类与提前回款，BSID/BSIK两类由下方CTE读同一落表
 src_bsad AS (
     SELECT system_src
          , ods_src
@@ -545,232 +547,75 @@ src_bsad AS (
          , sgtxt
       FROM dwd.dwd_fi_mr_arap_bseg_mi
      WHERE dt_month = @dt_month
+       AND ods_src NOT IN ('BSID', 'BSIK')          -- 未清两类由下方src_bsid/src_bsik单独读取
 ),
--- 客户未清项目：仅保留参数月末前已过账且非A/S状态的记录。
+-- 客户未清项目：读BSEG落表，上游已排除BSEG已清与本月未清的凭证。
+-- ALTER BY 20261130 15:45 SHIQINGFENG.EX 客户未清改读落表结果，detail不再关联BSID实时表
 src_bsid AS (
-    SELECT 'S600' AS system_src, 'BSID' AS ods_src, bukrs, kunnr AS cust_head_code, hkont, prctr, gsber AS gsber, filkd, waers, blart, belnr, gjahr, buzei, budat, bldat, zfbdt, zbd1t, augdt, shkzg, dmbtr, wrbtr, bstat, rstgr, zlsch, pays_tran, sgtxt
-      FROM ods.odsslt_s600_bsid b
-     WHERE b.budat <= @key_date_sap
-       AND COALESCE(b.bstat, '') NOT IN ('A', 'S')
-       AND (COALESCE(b.dmbtr, 0) <> 0 OR COALESCE(b.wrbtr, 0) <> 0)
-              AND NOT EXISTS (
-           SELECT 1
-             FROM src_bsad bc
-            WHERE bc.system_src = 'S600'
-              AND bc.ods_src IN ('BSEG_AD', 'BSEG_ID', 'BSAD_EPAY')
-              AND bc.bukrs = b.bukrs
-              AND bc.belnr = b.belnr
-              AND bc.buzei = b.buzei
-              AND bc.gjahr = b.gjahr
-       )
-
-    UNION ALL
-
-    SELECT 'S700' AS system_src, 'BSID' AS ods_src, COALESCE(NULLIF(TRIM(hm.cod_azienda), ''), b.bukrs) AS bukrs, b.kunnr AS cust_head_code, b.hkont, b.prctr, b.gsber, b.filkd, b.waers, b.blart, b.belnr, b.gjahr, b.buzei, b.budat, b.bldat, b.zfbdt, b.zbd1t, b.augdt, b.shkzg, b.dmbtr, b.wrbtr, b.bstat, b.rstgr, b.zlsch, NULL AS pays_tran, b.sgtxt
-      FROM ods.odsslt_s700_bsid b
-      LEFT JOIN s700_company_map hm
-        ON hm.ent_sap700_code = TRIM(b.bukrs)
-     WHERE budat <= @key_date_sap
-       AND COALESCE(bstat, '') NOT IN ('A', 'S')
-       AND (COALESCE(dmbtr, 0) <> 0 OR COALESCE(wrbtr, 0) <> 0)
-              AND NOT EXISTS (
-           SELECT 1
-             FROM src_bsad bc
-            WHERE bc.system_src = 'S700'
-              AND bc.ods_src IN ('BSEG_AD', 'BSEG_ID', 'BSAD_EPAY')
-              AND bc.bukrs = COALESCE(NULLIF(TRIM(hm.cod_azienda), ''), b.bukrs)
-              AND bc.belnr = b.belnr
-              AND bc.buzei = b.buzei
-              AND bc.gjahr = b.gjahr
-       )
-
-    UNION ALL
-
-    SELECT 'S800' AS system_src, 'BSID' AS ods_src, bukrs, kunnr AS cust_head_code, hkont, prctr, gsber, filkd, waers, blart, belnr, gjahr, buzei, budat, bldat, zfbdt, zbd1t, augdt, shkzg, dmbtr, wrbtr, bstat, rstgr, zlsch, NULL AS pays_tran, sgtxt
-      FROM ods.odsslt_s800_bsid b
-     WHERE b.budat <= @key_date_sap
-       AND COALESCE(b.bstat, '') NOT IN ('A', 'S')
-       AND (COALESCE(b.dmbtr, 0) <> 0 OR COALESCE(b.wrbtr, 0) <> 0)
-              AND NOT EXISTS (
-           SELECT 1
-             FROM src_bsad bc
-            WHERE bc.system_src = 'S800'
-              AND bc.ods_src IN ('BSEG_AD', 'BSEG_ID', 'BSAD_EPAY')
-              AND bc.bukrs = b.bukrs
-              AND bc.belnr = b.belnr
-              AND bc.buzei = b.buzei
-              AND bc.gjahr = b.gjahr
-       )
-
-    UNION ALL
-
-    SELECT 'S900' AS system_src, 'BSID' AS ods_src, 
-           bukrs, kunnr AS cust_head_code, hkont, prctr, gsber, filkd, waers, blart, belnr, gjahr, buzei, budat, bldat, zfbdt, zbd1t, augdt, shkzg, dmbtr, wrbtr, bstat, rstgr, zlsch,NULL AS  pays_tran, sgtxt
-      FROM ods.odsslt_s900_bsid b
-     WHERE b.budat <= @key_date_sap
-       AND COALESCE(b.bstat, '') NOT IN ('A', 'S')
-       AND (COALESCE(b.dmbtr, 0) <> 0 OR COALESCE(b.wrbtr, 0) <> 0)
-              AND NOT EXISTS (
-           SELECT 1
-             FROM src_bsad bc
-            WHERE bc.system_src = 'S900'
-              AND bc.ods_src IN ('BSEG_AD', 'BSEG_ID', 'BSAD_EPAY')
-              AND bc.bukrs = b.bukrs
-              AND bc.belnr = b.belnr
-              AND bc.buzei = b.buzei
-              AND bc.gjahr = b.gjahr
-       )
-
-    UNION ALL
-
-    SELECT 'S610' AS system_src, 'BSID' AS ods_src, bukrs, kunnr AS cust_head_code, hkont, prctr, gsber, filkd, waers, blart, belnr, gjahr, buzei, budat, bldat, zfbdt, zbd1t, augdt, shkzg, dmbtr, wrbtr, bstat, rstgr, zlsch,NULL AS  pays_tran, sgtxt
-      FROM ods.odsslt_s810_bsid b
-     WHERE b.budat <= @key_date_sap
-       AND b.mandt = '610'
-       AND COALESCE(b.bstat, '') NOT IN ('A', 'S')
-       AND (COALESCE(b.dmbtr, 0) <> 0 OR COALESCE(b.wrbtr, 0) <> 0)
-              AND NOT EXISTS (
-           SELECT 1
-             FROM src_bsad bc
-            WHERE bc.system_src = 'S610'
-              AND bc.ods_src IN ('BSEG_AD', 'BSEG_ID', 'BSAD_EPAY')
-              AND bc.bukrs = b.bukrs
-              AND bc.belnr = b.belnr
-              AND bc.buzei = b.buzei
-              AND bc.gjahr = b.gjahr
-       )
-
-    UNION ALL
-
-    SELECT 'S810' AS system_src, 'BSID' AS ods_src, bukrs, kunnr AS cust_head_code, hkont, prctr, gsber, filkd, waers, blart, belnr, gjahr, buzei, budat, bldat, zfbdt, zbd1t, augdt, shkzg, dmbtr, wrbtr, bstat, rstgr, zlsch, NULL AS pays_tran, sgtxt
-      FROM ods.odsslt_s810_bsid b
-     WHERE b.budat <= @key_date_sap
-       AND b.mandt = '810'
-       AND COALESCE(b.bstat, '') NOT IN ('A', 'S')
-       AND (COALESCE(b.dmbtr, 0) <> 0 OR COALESCE(b.wrbtr, 0) <> 0)
-              AND NOT EXISTS (
-           SELECT 1
-             FROM src_bsad bc
-            WHERE bc.system_src = 'S810'
-              AND bc.ods_src IN ('BSEG_AD', 'BSEG_ID', 'BSAD_EPAY')
-              AND bc.bukrs = b.bukrs
-              AND bc.belnr = b.belnr
-              AND bc.buzei = b.buzei
-              AND bc.gjahr = b.gjahr
-       )
+    SELECT system_src
+         , ods_src
+         , bukrs
+         , cust_head_code
+         , hkont
+         , prctr
+         , gsber
+         , filkd
+         , waers
+         , blart
+         , belnr
+         , gjahr
+         , buzei
+         , budat
+         , bldat
+         , zfbdt
+         , zbd1t
+         , augdt
+         , shkzg
+         , dmbtr
+         , wrbtr
+         , bstat
+         , rstgr
+         , zlsch
+         , pays_tran
+         , sgtxt
+      FROM dwd.dwd_fi_mr_arap_bseg_mi
+     WHERE dt_month = @dt_month
+       AND ods_src = 'BSID'
 ),
--- 供应商未清项目：仅保留参数月末前已过账且非A/S状态的记录。
+-- 供应商未清项目：读BSEG落表，上游已排除BSEG已清与本月未清的凭证。
+-- ALTER BY 20261130 15:45 SHIQINGFENG.EX 供应商未清改读落表结果，detail不再关联BSIK实时表
 src_bsik AS (
-    SELECT 'S600' AS system_src, 'BSIK' AS ods_src, bukrs, lifnr AS cust_head_code, hkont, prctr, gsber AS gsber, filkd, waers, blart, belnr, gjahr, buzei, budat, bldat, zfbdt, zbd1t, augdt, shkzg, dmbtr, wrbtr, bstat, NULL AS rstgr, zlsch, NULL AS pays_tran, sgtxt
-      FROM ods.odsslt_s600_bsik b
-     WHERE b.budat <= @key_date_sap
-       AND COALESCE(b.bstat, '') NOT IN ('A', 'S')
-       AND (COALESCE(b.dmbtr, 0) <> 0 OR COALESCE(b.wrbtr, 0) <> 0)
-              AND NOT EXISTS (
-           SELECT 1
-             FROM src_bsad bc
-            WHERE bc.system_src = 'S600'
-              AND bc.ods_src IN ('BSEG_AK', 'BSEG_IK')
-              AND bc.bukrs = b.bukrs
-              AND bc.belnr = b.belnr
-              AND bc.buzei = b.buzei
-              AND bc.gjahr = b.gjahr
-       )
-
-    UNION ALL
-
-    SELECT 'S700' AS system_src, 'BSIK' AS ods_src, COALESCE(NULLIF(TRIM(hm.cod_azienda), ''), b.bukrs) AS bukrs, b.lifnr AS cust_head_code, b.hkont, b.prctr, b.gsber, b.filkd, b.waers, b.blart, b.belnr, b.gjahr, b.buzei, b.budat, b.bldat, b.zfbdt, b.zbd1t, b.augdt, b.shkzg, b.dmbtr, b.wrbtr, b.bstat, NULL AS rstgr, b.zlsch, NULL AS pays_tran, b.sgtxt
-      FROM ods.odsslt_s700_bsik b
-      LEFT JOIN s700_company_map hm
-        ON hm.ent_sap700_code = TRIM(b.bukrs)
-     WHERE budat <= @key_date_sap
-       AND COALESCE(bstat, '') NOT IN ('A', 'S')
-       AND (COALESCE(dmbtr, 0) <> 0 OR COALESCE(wrbtr, 0) <> 0)
-              AND NOT EXISTS (
-           SELECT 1
-             FROM src_bsad bc
-            WHERE bc.system_src = 'S700'
-              AND bc.ods_src IN ('BSEG_AK', 'BSEG_IK')
-              AND bc.bukrs = COALESCE(NULLIF(TRIM(hm.cod_azienda), ''), b.bukrs)
-              AND bc.belnr = b.belnr
-              AND bc.buzei = b.buzei
-              AND bc.gjahr = b.gjahr
-       )
-
-    UNION ALL
-
-    SELECT 'S800' AS system_src, 'BSIK' AS ods_src, bukrs, lifnr AS cust_head_code, hkont, prctr, gsber, filkd, waers, blart, belnr, gjahr, buzei, budat, bldat, zfbdt, zbd1t, augdt, shkzg, dmbtr, wrbtr, bstat, NULL AS rstgr, zlsch, NULL AS pays_tran, sgtxt
-      FROM ods.odss800_bsik b
-     WHERE b.budat <= @key_date_sap
-       AND COALESCE(b.bstat, '') NOT IN ('A', 'S')
-       AND (COALESCE(b.dmbtr, 0) <> 0 OR COALESCE(b.wrbtr, 0) <> 0)
-              AND NOT EXISTS (
-           SELECT 1
-             FROM src_bsad bc
-            WHERE bc.system_src = 'S800'
-              AND bc.ods_src IN ('BSEG_AK', 'BSEG_IK')
-              AND bc.bukrs = b.bukrs
-              AND bc.belnr = b.belnr
-              AND bc.buzei = b.buzei
-              AND bc.gjahr = b.gjahr
-       )
-
-    UNION ALL
-
-    SELECT 'S900' AS system_src, 'BSIK' AS ods_src, bukrs, lifnr AS cust_head_code, hkont, prctr, gsber, filkd, waers, blart, belnr, gjahr, buzei, budat, bldat, zfbdt, zbd1t, augdt, shkzg, dmbtr, wrbtr, bstat, NULL AS rstgr, zlsch, NULL AS pays_tran, sgtxt
-      FROM ods.odss900_bsik b
-     WHERE b.budat <= @key_date_sap
-       AND COALESCE(b.bstat, '') NOT IN ('A', 'S')
-       AND (COALESCE(b.dmbtr, 0) <> 0 OR COALESCE(b.wrbtr, 0) <> 0)
-              AND NOT EXISTS (
-           SELECT 1
-             FROM src_bsad bc
-            WHERE bc.system_src = 'S900'
-              AND bc.ods_src IN ('BSEG_AK', 'BSEG_IK')
-              AND bc.bukrs = b.bukrs
-              AND bc.belnr = b.belnr
-              AND bc.buzei = b.buzei
-              AND bc.gjahr = b.gjahr
-       )
-
-    UNION ALL
-
-    SELECT 'S610' AS system_src, 'BSIK' AS ods_src, bukrs, lifnr AS cust_head_code, hkont, prctr, gsber, filkd, waers, blart, belnr, gjahr, buzei, budat, bldat, zfbdt, zbd1t, augdt, shkzg, dmbtr, wrbtr, bstat, NULL AS rstgr, zlsch, NULL AS pays_tran, sgtxt
-      FROM ods.odsslt_s810_bsik b
-     WHERE b.budat <= @key_date_sap
-       AND b.mandt = '610'
-       AND COALESCE(b.bstat, '') NOT IN ('A', 'S')
-       AND (COALESCE(b.dmbtr, 0) <> 0 OR COALESCE(b.wrbtr, 0) <> 0)
-              AND NOT EXISTS (
-           SELECT 1
-             FROM src_bsad bc
-            WHERE bc.system_src = 'S610'
-              AND bc.ods_src IN ('BSEG_AK', 'BSEG_IK')
-              AND bc.bukrs = b.bukrs
-              AND bc.belnr = b.belnr
-              AND bc.buzei = b.buzei
-              AND bc.gjahr = b.gjahr
-       )
-
-    UNION ALL
-
-    SELECT 'S810' AS system_src, 'BSIK' AS ods_src, bukrs, lifnr AS cust_head_code, hkont, prctr, gsber, filkd, waers, blart, belnr, gjahr, buzei, budat, bldat, zfbdt, zbd1t, augdt, shkzg, dmbtr, wrbtr, bstat, NULL AS rstgr, zlsch, NULL AS pays_tran, sgtxt
-      FROM ods.odsslt_s810_bsik b
-     WHERE b.budat <= @key_date_sap
-       AND b.mandt = '810'
-       AND COALESCE(b.bstat, '') NOT IN ('A', 'S')
-       AND (COALESCE(b.dmbtr, 0) <> 0 OR COALESCE(b.wrbtr, 0) <> 0)
-              AND NOT EXISTS (
-           SELECT 1
-             FROM src_bsad bc
-            WHERE bc.system_src = 'S810'
-              AND bc.ods_src IN ('BSEG_AK', 'BSEG_IK')
-              AND bc.bukrs = b.bukrs
-              AND bc.belnr = b.belnr
-              AND bc.buzei = b.buzei
-              AND bc.gjahr = b.gjahr
-       )
+    SELECT system_src
+         , ods_src
+         , bukrs
+         , cust_head_code
+         , hkont
+         , prctr
+         , gsber
+         , filkd
+         , waers
+         , blart
+         , belnr
+         , gjahr
+         , buzei
+         , budat
+         , bldat
+         , zfbdt
+         , zbd1t
+         , augdt
+         , shkzg
+         , dmbtr
+         , wrbtr
+         , bstat
+         , rstgr
+         , zlsch
+         , pays_tran
+         , sgtxt
+      FROM dwd.dwd_fi_mr_arap_bseg_mi
+     WHERE dt_month = @dt_month
+       AND ods_src = 'BSIK'
 ),
+
 -- 按系统、公司和科目区间识别统驭科目，仅保留D应收/K应付。
 account_cfg AS (
     SELECT DISTINCT t.system_src
