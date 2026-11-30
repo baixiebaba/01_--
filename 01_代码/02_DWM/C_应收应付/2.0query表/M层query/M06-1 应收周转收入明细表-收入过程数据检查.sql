@@ -1,14 +1,17 @@
 /*******************************************************************************
  *                                  查询说明
  *-----------------------------------------------------------------------------
- * 最后更新时间：20261126 19:12
- * 本次修改：ALTER BY 20261126 19:12 SHIQINGFENG.EX 收入过程数据检查取消客商非空限制，与TOV过程口径一致
- * 上次修改：ALTER BY 20261110 19:40 SHIQINGFENG.EX 输出新增数据分类字段SRC_DETAIL，标识收入数据来源。
+ * 最后更新时间：20261130 17:32
+ * 本次修改：ALTER BY 20261130 17:32 SHIQINGFENG.EX 同步TOV：收入客商按主分户映射表取主户编码与名称。
+ * 上次修改：ALTER BY 20261130 17:20 SHIQINGFENG.EX 同步TOV：SRC_DETAIL为空按非BSEG_FLJC处理，空值一并纳入。
  *
  * 查询名称  ：应收周转收入明细表-收入过程数据检查
- * 源表      ：AW_MR9_REVM01_000001、TGK_FIMA_HISENSE.AW_RUL_ARPPRC_000001、TGK_FIMA_HISENSE.DIM_RULE_FI_MR_AR_PROFIT_MAPPING、TGK_FIMA_HISENSE.AW_RUL_ATSMAP_000001 等，详见正文。
+ * 源表      ：AW_MR9_REVM01_000001、TGK_FIMA_HISENSE.AW_RUL_ARPCUS_000001、TGK_FIMA_HISENSE.AW_RUL_ARPPRC_000001、TGK_FIMA_HISENSE.DIM_RULE_FI_MR_AR_PROFIT_MAPPING、TGK_FIMA_HISENSE.AW_RUL_ATSMAP_000001 等，详见正文。
  *
  * 修改历史：
+ *   ALTER BY 20261130 17:32 SHIQINGFENG.EX 同步TOV：收入客商按主分户映射表取主户编码与名称。
+ *   ALTER BY 20261130 17:20 SHIQINGFENG.EX 同步TOV：SRC_DETAIL为空按非BSEG_FLJC处理，空值一并纳入。
+ *   ALTER BY 20261130 17:17 SHIQINGFENG.EX 同步TOV：BSEG_FLJC按期间区分，202611起纳入且不再置零，此前月份排除。
  *   ALTER BY 20261126 19:12 SHIQINGFENG.EX 收入过程数据检查取消客商非空限制，与TOV过程口径一致
  *   ALTER BY 20261110 19:40 SHIQINGFENG.EX 输出新增数据分类字段SRC_DETAIL，标识收入数据来源。
  *   ALTER BY 20261110 19:35 SHIQINGFENG.EX 账套事业部改按公司预聚合连接，修复多事业部公司扇出导致未映射利润中心收入重复计算，并下移维度名称函数、移除逐行解密调用以提升查询性能。
@@ -114,13 +117,31 @@ NODE_MAP AS (
      WHERE N.COD_SCENARIO = ${$Scenario.code}
        AND N.COD_PERIODO = LPAD(${$Period.code}, 2, '0')
 ),
+/* 主分户映射：公司+收入客户编码（分户）→ 主户编码/名称，按期间取有效版本。
+   配置表公司允许%通配，用收入取数公司清单展开成具体公司后再等值匹配。
+   ALTER BY 20261130 17:32 SHIQINGFENG.EX 同步TOV：收入客商按主分户映射表取主户编码与名称 */
+CUST_BRANCH_MAP AS (
+    SELECT TRIM(S.COD_AZIENDA) AS COD_AZIENDA
+         , NULLIF(LTRIM(TRIM(A.CUST_BRANCH_CODE), '0'), '') AS CUST_BRANCH_CODE
+         , MAX(TRIM(A.CUST_HEAD_CODE)) AS CUST_HEAD_CODE
+         , MAX(TRIM(A.CUST_HEAD_NAME)) AS CUST_HEAD_NAME
+      FROM TGK_FIMA_HISENSE.AW_RUL_ARPCUS_000001 A
+      JOIN (SELECT DISTINCT COD_AZIENDA
+              FROM ATS_BG_MAP) S
+        ON S.COD_AZIENDA LIKE TRIM(A.COD_AZIENDA)
+     WHERE A.VALID_FR <= SUBSTR(${$Scenario.code}, 1, 4) || LPAD(${$Period.code}, 2, '0')
+       AND NVL(A.VALID_TO, '999999') >= SUBSTR(${$Scenario.code}, 1, 4) || LPAD(${$Period.code}, 2, '0')
+     GROUP BY TRIM(S.COD_AZIENDA)
+            , NULLIF(LTRIM(TRIM(A.CUST_BRANCH_CODE), '0'), '')
+),
 /* REVM01原始收入：保留存储过程REVENUE_CALC使用的源字段和过滤条件。 */
 REVM01_BASE AS (
     SELECT R.COD_SCENARIO
          , R.COD_PERIODO
          , R.COD_AZIENDA
-         , R.CUST_CODE
-         , R.CUST_NAME
+         /* ALTER BY 20261130 17:32 SHIQINGFENG.EX 同步TOV：收入客商按主分户映射表取主户编码与名称 */
+         , NVL(CM.CUST_HEAD_CODE, R.CUST_CODE) AS CUST_CODE
+         , NVL(CM.CUST_HEAD_NAME, R.CUST_NAME) AS CUST_NAME
          , R.COD_AZI_CTP
          , R.SRC_SYSTEM
          , R.SRC_DETAIL
@@ -136,16 +157,25 @@ REVM01_BASE AS (
          , 0 - R.MAP_DIS34 AS MAP_DIS34
          , R.D_SALE_DEPT
       FROM AW_MR9_REVM01_000001 R
+      /* 按公司+收入客户编码（分户）匹配主分户映射，后续客商匹配统一使用映射后的主户编码。
+         ALTER BY 20261130 17:32 SHIQINGFENG.EX 同步TOV：收入客商按主分户映射表取主户编码与名称 */
+      LEFT JOIN CUST_BRANCH_MAP CM
+        ON CM.COD_AZIENDA = TRIM(R.COD_AZIENDA)
+       AND CM.CUST_BRANCH_CODE = NULLIF(LTRIM(TRIM(R.CUST_CODE), '0'), '')
      WHERE R.COD_SCENARIO = ${$Scenario.code}
        AND R.COD_PERIODO = LPAD(${$Period.code}, 2, '0')
-       AND R.SRC_DETAIL <> 'BSEG_FLJC'
+       /* ALTER BY 20261130 17:17 SHIQINGFENG.EX BSEG_FLJC按期间区分：202611起纳入收入，此前月份排除 */
+       /* ALTER BY 20261130 17:20 SHIQINGFENG.EX SRC_DETAIL为空按非BSEG_FLJC处理，空值收入不再被排除 */
+       AND (NVL(R.SRC_DETAIL, 'ZZZZ') <> 'BSEG_FLJC'
+            OR SUBSTR(${$Scenario.code}, 1, 4) || LPAD(${$Period.code}, 2, '0') >= '202611')
        AND R.COD_CATEGORIA NOT IN ('GA00_PA_IN', 'GA00_PA_OUT')
        AND R.D_ADJ_TYPE NOT IN ('REV_01_210', 'REV_01_212')
        AND R.COD_AZIENDA IN (SELECT COD_AZIENDA FROM ATS_BG_MAP)
 ),
 /* REVENUE_CALC：收入利润中心按ARPPRC公司级 > ARPPRC利润中心级 > DIM_RULE物料组(batch6) > 原值映射；未命中时回退原始收入利润中心。
    维度名称不在此层生成，统一在最终输出按编码取，避免明细行逐行调用维度函数。
-   SRC_DETAIL此处为数据分类（对齐ARPM03口径），区别于REVM01自身的凭证明细来源SRC_DETAIL（BSEG_FLJC/VBRP）。 */
+   SRC_DETAIL此处为数据分类（对齐ARPM03口径），区别于REVM01自身的凭证明细来源SRC_DETAIL（BSEG_FLJC/VBRP）；
+   BSEG_FLJC自202611起纳入收入且金额正常参与净额计算，此前月份整行排除。 */
 REVENUE_CALC AS (
     SELECT R.COD_SCENARIO
          , R.COD_PERIODO
@@ -173,17 +203,14 @@ REVENUE_CALC AS (
                THEN 'GIN-集团内'
              ELSE 'GEX-集团外'
            END AS GRP_SCOPE
-         , (CASE WHEN R.SRC_DETAIL = 'BSEG_FLJC' THEN 0 ELSE R.ORG_REV END)
+         /* ALTER BY 20261130 17:17 SHIQINGFENG.EX 取消BSEG_FLJC金额置零，纳入后与TOV取数口径一致 */
+         , R.ORG_REV
            - (CASE
-                WHEN R.SRC_DETAIL = 'BSEG_FLJC'
-                  THEN 0
                 WHEN R.SRC_DETAIL = 'VBRP' OR R.SRC_SYSTEM IN ('SMS', 'GSMS')
                   THEN R.POLICY_AMT / CA.CAMBIO_PERIODO
                 ELSE R.POLICY_AMT
               END)
            - (CASE
-                WHEN R.SRC_DETAIL = 'BSEG_FLJC'
-                  THEN 0
                 WHEN R.SRC_DETAIL = 'VBRP' OR R.SRC_SYSTEM IN ('SMS', 'GSMS')
                   THEN (NVL(R.MAP_DIS1, 0) + NVL(R.MAP_DIS3, 0)
                         + NVL(R.MAP_DIS4, 0) + NVL(R.MAP_DIS30, 0)

@@ -7,9 +7,9 @@ CREATE OR REPLACE PROCEDURE CPM_SP_M2M_ARP_TOV_M(
   /*******************************************************************************
    *                              存储过程说明
    *-----------------------------------------------------------------------------
-   * 最后更新时间：20261126 19:30
-   * 本次修改：ALTER BY 20261126 19:30 SHIQINGFENG.EX 新增
-   * 上次修改：
+   * 最后更新时间：20261130 17:20
+   * 本次修改：ALTER BY 20261130 17:17 SHIQINGFENG.EX 收入取数BSEG_FLJC改按月份限制：202611起纳入，此前月份排除。
+   * 上次修改：ALTER BY 20261126 19:30 SHIQINGFENG.EX 新增
    *
    * 过程名称  ：CPM_SP_M2M_ARP_TOV_M
    * 功能描述  ：装载应收周转计算汇总表
@@ -17,6 +17,7 @@ CREATE OR REPLACE PROCEDURE CPM_SP_M2M_ARP_TOV_M(
    * 目标表    ：AW_MR9_ARPM03_000001
    *
    * 修改历史：
+   *   ALTER BY 20261130 17:17 SHIQINGFENG.EX 收入取数BSEG_FLJC改按月份限制：202611起纳入，此前月份排除。
    *   ALTER BY 20261126 19:30 SHIQINGFENG.EX 新增
    *******************************************************************************/
   V_SCENARIO   VARCHAR2(30);
@@ -758,7 +759,8 @@ BEGIN
       AND T.COD_AZIENDA IN (
           SELECT ELEM FROM SESSION_AZIENDA_LIST WHERE SESSION_ID = V_SESSION_ID
       )
-      AND T.SRC_DETAIL <> 'BSEG_FLJC'
+      /* ALTER BY 20261130 17:17 SHIQINGFENG.EX BSEG_FLJC按期间区分：202611起纳入收入，此前月份排除 */
+      AND (NVL(T.SRC_DETAIL, 'ZZZZ') <> 'BSEG_FLJC' OR V_YEARMONTH >= '202611')
       AND T.COD_CATEGORIA NOT IN ('GA00_PA_IN', 'GA00_PA_OUT')
       AND T.D_ADJ_TYPE NOT IN ('REV_01_210', 'REV_01_212')
   ),
