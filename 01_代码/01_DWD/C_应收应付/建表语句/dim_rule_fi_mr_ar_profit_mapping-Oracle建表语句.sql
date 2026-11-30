@@ -1,23 +1,3 @@
-/* 应收利润中心映射规则表（Oracle 建表语句）
- * 源表: dim.dim_rule_fi_mr_ar_profit_mapping (Doris)
- * 目标表: DIM_RULE_FI_MR_AR_PROFIT_MAPPING
- * 说明:
- *   1) bigint → NUMBER(19); int → NUMBER(10); varchar(n) → VARCHAR2(n); datetime → DATE
- *   2) Doris UNIQUE KEY(ruleInnerId) 具备唯一约束语义, 映射为 Oracle 主键 PK_DIM_RULE_AR_PROFIT_MAP
- *   3) 原 Doris 的 DEFAULT CURRENT_TIMESTAMP 在 Oracle 中对 DATE 列需改为 DEFAULT SYSDATE
- *      (CURRENT_TIMESTAMP 返回 TIMESTAMP WITH TIME ZONE, 赋给 DATE 列会隐式转换异常)
- *   4) 列名沿用源表写法, 仅统一为大写(RULEINNERID), 不改名, 避免影响既有 ETL 映射;
- *      若希望规范化为 RULE_INNER_ID, 需同步修改装载脚本
- *   5) 分桶/副本/存储等 Doris 属性在 Oracle 无对应, 已移除
- *   6) Oracle 不支持 CREATE TABLE 内联 COMMENT, 注释统一用 COMMENT ON COLUMN 单独下发
- *   7. 约束名/索引名控制在 30 字节以内, 兼容 Oracle 12.1 及以下版本的标识符长度限制
- *   8. ALTER BY 20261029 18:10 SHIQINGFENG.EX 补 material_group_code / material_group_name 两列
- *      (Doris 侧已是 18 列, 原 Oracle 镜像漏建这两列, 导致 batch_id=6 按物料组映射时报 ORA-00904)
-  * 最后更新：20261126 SHIQINGFENG.EX 按实际库 all_tab_columns 全量复核对齐
- *
- * 变更记录：
- *   ALTER BY 20261126 17:36 SHIQINGFENG.EX UNIQUE_KEY 列顺序按实际库调整至 MATERIAL_GROUP_CODE 之前，与 Doris 源表及镜像库一致。
-*/
 
 CREATE TABLE DIM_RULE_FI_MR_AR_PROFIT_MAPPING (
       RULEINNERID               NUMBER(19)      NOT NULL
@@ -35,11 +15,9 @@ CREATE TABLE DIM_RULE_FI_MR_AR_PROFIT_MAPPING (
     , SRC_PROFITCENTER_NAME     VARCHAR2(255)
     , PROFITCENTER_CODE         VARCHAR2(255)
     , PROFITCENTER_NAME         VARCHAR2(255)
-    /* ALTER BY 20261126 17:36 SHIQINGFENG.EX UNIQUE_KEY按实际库列顺序前移至物料组两列之前 */
     , UNIQUE_KEY                VARCHAR2(1024)  NOT NULL
     , MATERIAL_GROUP_CODE       VARCHAR2(255)
     , MATERIAL_GROUP_NAME       VARCHAR2(255)
-    , CONSTRAINT PK_DIM_RULE_AR_PROFIT_MAP PRIMARY KEY (RULEINNERID)
 );
 
 COMMENT ON TABLE DIM_RULE_FI_MR_AR_PROFIT_MAPPING IS '应收利润中心映射规则表';
@@ -63,8 +41,5 @@ COMMENT ON COLUMN DIM_RULE_FI_MR_AR_PROFIT_MAPPING.MATERIAL_GROUP_CODE   IS '物
 COMMENT ON COLUMN DIM_RULE_FI_MR_AR_PROFIT_MAPPING.MATERIAL_GROUP_NAME   IS '物料组名称';
 COMMENT ON COLUMN DIM_RULE_FI_MR_AR_PROFIT_MAPPING.UNIQUE_KEY            IS '唯一键(用于匹配去重)';
 
-/* 原 Doris 分桶键为 ruleInnerId, 主键已覆盖; 以下索引为按业务匹配路径补充, 不需要可删除 */
-CREATE INDEX IDX_DIM_RULE_AR_PROFIT_1 ON DIM_RULE_FI_MR_AR_PROFIT_MAPPING (COMPANY_CODE, ACCT_SRC_CODE, SRC_PROFITCENTER_CODE);
-CREATE INDEX IDX_DIM_RULE_AR_PROFIT_2 ON DIM_RULE_FI_MR_AR_PROFIT_MAPPING (UNIQUE_KEY);
-
 GRANT ALL ON DIM_RULE_FI_MR_AR_PROFIT_MAPPING TO app_read;
+GRANT SELECT ON DIM_RULE_FI_MR_AR_PROFIT_MAPPING TO TGK_FIMA_DEV;
