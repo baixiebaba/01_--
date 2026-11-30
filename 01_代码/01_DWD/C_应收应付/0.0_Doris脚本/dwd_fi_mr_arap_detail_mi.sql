@@ -36,15 +36,17 @@ SET @fiscal_year = LEFT(@year_month_day, 4);
 SET @fiscal_month = SUBSTR(@year_month_day, 5, 2);
 -- 空基准日期的最小有效日期：用于计算最大账龄段。
 SET @min_aging_date_sap = '00010101';
--- 以上SET与下方两段INSERT必须在同一session中依次执行。
 
-set enable_auto_create_when_overwrite=true;
+DELETE FROM dwd.dwd_fi_mr_arap_detail_mi
+WHERE dt_month = @dt_month
+;
+
 -- ============================================================================
 -- 第一段：统驭科目凭证行项目。
 -- 处理六套SAP的BSID/BSAD/BSIK/BSAK；S800已清项目改取BKPF+BSEG，其余系统保留原表。
 -- 按参数月覆盖目标月份分区。
 -- ============================================================================
-INSERT OVERWRITE TABLE dwd.dwd_fi_mr_arap_detail_mi PARTITION (*)
+INSERT INTO dwd.dwd_fi_mr_arap_detail_mi
 (
       dt_month                 -- 年月
     , `year`                   -- 年份

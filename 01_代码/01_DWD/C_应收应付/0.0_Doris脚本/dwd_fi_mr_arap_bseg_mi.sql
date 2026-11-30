@@ -23,13 +23,15 @@ SET @dt_month = LEFT(@year_month_day, 6);
 -- SAP日期比较值：参数月月末YYYYMMDD。
 SET @key_date = LAST_DAY(STR_TO_DATE(@year_month_day, '%Y%m%d'));
 SET @key_date_sap = DATE_FORMAT(@key_date, '%Y%m%d');
--- 以上SET与下方单条INSERT OVERWRITE必须在同一session中依次执行。
-set enable_auto_create_when_overwrite=true;
+
+DELETE FROM dwd.dwd_fi_mr_arap_bseg_mi
+WHERE dt_month = @dt_month
+;
 
 -- ============================================================================
 -- 按参数月覆盖写入BSEG已清凭证行项目分区，load_dt 取当前时间。
 -- ============================================================================
-INSERT OVERWRITE TABLE dwd.dwd_fi_mr_arap_bseg_mi PARTITION (*)
+INSERT INTO dwd.dwd_fi_mr_arap_bseg_mi
 (
       dt_month
     , system_src

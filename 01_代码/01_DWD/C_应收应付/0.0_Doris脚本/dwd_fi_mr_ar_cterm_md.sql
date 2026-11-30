@@ -18,7 +18,12 @@
 -- 全量覆盖写入客户账期明细。
 -- 代码和描述分别排序拼接，保证付款条件代码与描述一一对应。
 -- ============================================================================
-INSERT OVERWRITE TABLE dwd.dwd_fi_mr_ar_cterm_md
+DELETE FROM dwd.dwd_fi_mr_ar_cterm_md
+ WHERE load_dt IS NOT NULL
+;
+
+
+INSERT INTO dwd.dwd_fi_mr_ar_cterm_md
 (
       company_code             -- 组织
     , cust_code                -- 客户编码

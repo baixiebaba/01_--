@@ -27,14 +27,15 @@ SET @year_month_day = DATE_FORMAT((CURDATE() - INTERVAL 7 DAY), '%Y%m01');
 SET @dt_month = LEFT(@year_month_day, 6);
 -- 统计截止日期：取参数月份月末，供EPAY baseline_dt判断。
 SET @last_day = LAST_DAY(STR_TO_DATE(@year_month_day, '%Y%m%d'));
--- 以上SET与下方单条INSERT OVERWRITE必须在同一session中依次执行。
-set enable_auto_create_when_overwrite=true;
+DELETE FROM dwd.dwd_fi_mr_arap_sum_mi
+WHERE dt_month = @dt_month
+;
 
 -- ============================================================================
 -- 目标表装载：九类来源统一为窄事实接口后合并、汇总并一次覆盖目标分区。
 -- DETAIL保留真实账龄段；其余来源无精确账龄，统一写入账龄段1。
 -- ============================================================================
-INSERT OVERWRITE TABLE dwd.dwd_fi_mr_arap_sum_mi PARTITION (*)
+INSERT INTO dwd.dwd_fi_mr_arap_sum_mi
 (
       dt_month                 -- 年月
     , `year`                   -- 年份
@@ -1784,18 +1785,6 @@ SELECT p.dt_month
    AND c.company_code = p.company_code
    AND c.cust_code = p.cust_code
 ;
-
--- ============================================================================
--- 上线前核对项
--- 1. 本脚本仅保留一条 INSERT OVERWRITE TABLE dwd.dwd_fi_mr_arap_sum_mi PARTITION (*)；完整重跑会一次覆盖写入本次来源覆盖到的目标分区，禁止再执行任何后续追加写入。
--- 2. 执行前须先完成 detail 层；DETAIL排除 acct_map_code 为1122000095、2202000095，两个科目仅由XH应收/XH应付构造。
--- 3. 九类来源均先输出统一窄事实接口，再以 UNION ALL 合并；最终按完整报告维度（含system_src、ods_src）汇总，避免跨来源误并。
--- 4. DETAIL保留真实 aging_seg_code；其他来源统一设置为'1'，最终0桶由1至15桶汇总，保证0桶等于1至15桶之和。
--- 5. 信汇按原票据去重、月末日期、生效月份、失效状态、公司排除清单及9002特殊映射执行；应收为正、应付为负。
--- 6. SMS/UREB使用外围系统 SQL 计算截至参数月末的余额并排除零金额；OVERDUE、INV_SAMPLE均取dws.dws_fi_mr_ar_overdue_mi，POLICY、IMOCC、WRITEOFF的金额、过滤与来源维度均保留原口径。
--- 7. WRITEOFF仍限定已审核、有SAP凭证号及指定科目范围，并按有效期取科目映射；上线前核对其物理表名。另需核对SMS源表dt_month/load_dt及IMOCC month_dt格式。
--- 8. 付款条件在最终金额汇总后，按system_src + company_code + cust_code左关联cterm_dedup，避免关联放大金额。
--- ============================================================================
 
 -- ============================================================================
 -- EPAY：提前回款来源。

@@ -21,10 +21,11 @@ SET @year_month_day = DATE_FORMAT((CURDATE() - INTERVAL 7 DAY), '%Y%m01');
 SET @dt_month = LEFT(@year_month_day, 6);
 -- 统计截止日期：取参数月份月末，供SMS外围系统SQL使用。
 SET @end_date = LAST_DAY(STR_TO_DATE(@year_month_day, '%Y%m%d'));
--- 以上SET与下方单条INSERT OVERWRITE必须在同一session中依次执行。
-set enable_auto_create_when_overwrite=true;
+DELETE FROM dwd.dwd_fi_mr_arap_sms_balance_mi
+WHERE dt_month = @dt_month
+;
 
-INSERT OVERWRITE TABLE dwd.dwd_fi_mr_arap_sms_balance_mi PARTITION (*)
+INSERT INTO dwd.dwd_fi_mr_arap_sms_balance_mi
 (
       dt_month        --年月YYYYMM
     , company_code    --组织

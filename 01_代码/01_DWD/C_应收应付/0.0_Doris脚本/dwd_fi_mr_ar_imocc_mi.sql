@@ -18,10 +18,12 @@ SET @year_month_day = DATE_FORMAT((CURDATE() - INTERVAL 7 DAY), '%Y%m01');
 --SET @year_month_day = '20260801';
 -- 分区月份：YYYYMM。
 SET @dt_month = LEFT(@year_month_day, 6);
--- 以上SET与下方INSERT OVERWRITE必须在同一session中执行。
-set enable_auto_create_when_overwrite=true;
 
-INSERT OVERWRITE TABLE dwd.dwd_fi_mr_ar_imocc_mi PARTITION (*)
+DELETE FROM dwd.dwd_fi_mr_ar_imocc_mi
+WHERE dt_month = @dt_month
+;
+
+INSERT INTO dwd.dwd_fi_mr_ar_imocc_mi
 (
       dt_month                 -- 年月
     , `year`                   -- 年份
