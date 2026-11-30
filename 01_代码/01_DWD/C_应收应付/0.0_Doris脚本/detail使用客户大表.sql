@@ -1,9 +1,9 @@
 /*******************************************************************************
  *                                  脚本说明
  *-----------------------------------------------------------------------------
- * 最后更新时间：20261130 15:45
- * 本次修改：ALTER BY 20261130 15:45 SHIQINGFENG.EX 未清项目改读BSEG落表结果，detail不再关联BSID/BSIK实时表。
- * 上次修改：ALTER BY 20261126 19:30 SHIQINGFENG.EX 新增
+ * 最后更新时间：20261130 18:47
+ * 本次修改：ALTER BY 20261130 18:47 SHIQINGFENG.EX BSEG落表三类来源合并为单次读取，减少重复扫描。
+ * 上次修改：ALTER BY 20261130 15:45 SHIQINGFENG.EX 未清项目改读BSEG落表结果，detail不再关联BSID/BSIK实时表。
  *
  * 脚本名称  ：detail使用客户大表.sql
  * 功能描述  ：装载往来账龄明细及账龄相关辅助来源数据。
@@ -17,6 +17,7 @@
  *             两文件必须同步维护：任何业务逻辑改动都要同时改。
  *
  * 修改历史：
+ *   ALTER BY 20261130 18:47 SHIQINGFENG.EX BSEG落表三类来源合并为单次读取，减少重复扫描。
  *   ALTER BY 20261130 15:45 SHIQINGFENG.EX 未清项目改读BSEG落表结果，detail不再关联BSID/BSIK实时表。
  *   ALTER BY 20261126 19:30 SHIQINGFENG.EX 新增
  ******************************************************************************/
@@ -35,6 +36,9 @@ SET @fiscal_year = LEFT(@year_month_day, 4);
 SET @fiscal_month = SUBSTR(@year_month_day, 5, 2);
 -- 空基准日期的最小有效日期：用于计算最大账龄段。
 SET @min_aging_date_sap = '00010101';
+
+ANALYZE TABLE dwd.dwd_fi_mr_arap_bseg_mi WITH SYNC;
+
 DELETE FROM dwd.dwd_fi_mr_arap_detail_mi
 WHERE dt_month = @dt_month
 ;
@@ -411,8 +415,8 @@ src_cepct AS (
       FROM ods.odss810_cepct
 ),
 -- 客户与供应商已清、本月未清及提前回款项目：改读BSEG落表结果，避免detail脚本重复扫描六套BSEG视图。
--- ALTER BY 20261130 15:45 SHIQINGFENG.EX src_bsad只取BSEG类与提前回款，BSID/BSIK两类由下方CTE读同一落表
-src_bsad AS (
+-- ALTER BY 20261130 18:47 SHIQINGFENG.EX 客户未清、已清/本月未清、供应商未清三类合并为一次落表读取
+src_bseg AS (
     SELECT system_src
          , ods_src
          , bukrs
@@ -441,75 +445,7 @@ src_bsad AS (
          , sgtxt
       FROM dwd.dwd_fi_mr_arap_bseg_mi
      WHERE dt_month = @dt_month
-       AND ods_src NOT IN ('BSID', 'BSIK')          -- 未清两类由下方src_bsid/src_bsik单独读取
 ),
--- 客户未清项目：读BSEG落表，上游已排除BSEG已清与本月未清的凭证。
--- ALTER BY 20261130 15:45 SHIQINGFENG.EX 客户未清改读落表结果，detail不再关联BSID实时表
-src_bsid AS (
-    SELECT system_src
-         , ods_src
-         , bukrs
-         , cust_head_code
-         , hkont
-         , prctr
-         , gsber
-         , filkd
-         , waers
-         , blart
-         , belnr
-         , gjahr
-         , buzei
-         , budat
-         , bldat
-         , zfbdt
-         , zbd1t
-         , augdt
-         , shkzg
-         , dmbtr
-         , wrbtr
-         , bstat
-         , rstgr
-         , zlsch
-         , pays_tran
-         , sgtxt
-      FROM dwd.dwd_fi_mr_arap_bseg_mi
-     WHERE dt_month = @dt_month
-       AND ods_src = 'BSID'
-),
--- 供应商未清项目：读BSEG落表，上游已排除BSEG已清与本月未清的凭证。
--- ALTER BY 20261130 15:45 SHIQINGFENG.EX 供应商未清改读落表结果，detail不再关联BSIK实时表
-src_bsik AS (
-    SELECT system_src
-         , ods_src
-         , bukrs
-         , cust_head_code
-         , hkont
-         , prctr
-         , gsber
-         , filkd
-         , waers
-         , blart
-         , belnr
-         , gjahr
-         , buzei
-         , budat
-         , bldat
-         , zfbdt
-         , zbd1t
-         , augdt
-         , shkzg
-         , dmbtr
-         , wrbtr
-         , bstat
-         , rstgr
-         , zlsch
-         , pays_tran
-         , sgtxt
-      FROM dwd.dwd_fi_mr_arap_bseg_mi
-     WHERE dt_month = @dt_month
-       AND ods_src = 'BSIK'
-),
-
 -- 按系统、公司和科目区间识别统驭科目，仅保留D应收/K应付。
 account_cfg AS (
     SELECT DISTINCT t.system_src
@@ -527,25 +463,20 @@ account_cfg AS (
        AND s.mitkz IN ('D', 'K')
 ),
 -- 合并三类同构行项目源，并标记应收/应付及客商类型。
+-- ALTER BY 20261130 18:47 SHIQINGFENG.EX 三类来源合并为单次扫描，按ods_src标记应收应付
 unioned_items AS (
-    SELECT 'D' AS acct_type_code
-         , 'CUSTOMER' AS object_source
+    SELECT CASE
+             WHEN b.ods_src = 'BSIK' OR b.ods_src IN ('BSEG_AK', 'BSEG_IK')
+               THEN 'K'
+             ELSE 'D'
+           END AS acct_type_code
+         , CASE
+             WHEN b.ods_src = 'BSIK' OR b.ods_src IN ('BSEG_AK', 'BSEG_IK')
+               THEN 'VENDOR'
+             ELSE 'CUSTOMER'
+           END AS object_source
          , b.*
-      FROM src_bsid b
-
-    UNION ALL
-
-    SELECT CASE WHEN b.ods_src IN ('BSEG_AK', 'BSEG_IK') THEN 'K' ELSE 'D' END AS acct_type_code
-         , CASE WHEN b.ods_src IN ('BSEG_AK', 'BSEG_IK') THEN 'VENDOR' ELSE 'CUSTOMER' END AS object_source
-         , b.*
-      FROM src_bsad b
-
-    UNION ALL
-
-    SELECT 'K' AS acct_type_code
-         , 'VENDOR' AS object_source
-         , b.*
-      FROM src_bsik b
+      FROM src_bseg b
 ),
 -- 统一投影27字段接口，并一次关联统驭科目配置过滤有效行项目。
 all_items AS (
