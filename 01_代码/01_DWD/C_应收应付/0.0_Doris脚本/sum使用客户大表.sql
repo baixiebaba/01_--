@@ -1,9 +1,9 @@
 /*******************************************************************************
  *                                  脚本说明
  *-----------------------------------------------------------------------------
- * 最后更新时间：20261130 17:58
- * 本次修改：ALTER BY 20261130 17:58 SHIQINGFENG.EX 信汇客商名称改取对方公司名称。
- * 上次修改：ALTER BY 20261126 19:30 SHIQINGFENG.EX 新增
+ * 最后更新时间：20261130 18:20
+ * 本次修改：ALTER BY 20261130 18:20 SHIQINGFENG.EX 信汇客商名称改按公司主数据level10叶子节点取名称。
+ * 上次修改：ALTER BY 20261130 17:58 SHIQINGFENG.EX 信汇客商名称改取对方公司名称。
  *
  * 脚本名称  ：sum使用客户大表.sql
  * 功能描述  ：汇总装载往来账龄数据。
@@ -16,6 +16,7 @@
  *             两文件必须同步维护：任何业务逻辑改动都要同时改。
  *
  * 修改历史：
+ *   ALTER BY 20261130 18:20 SHIQINGFENG.EX 信汇客商名称改按公司主数据level10叶子节点取名称。
  *   ALTER BY 20261130 17:58 SHIQINGFENG.EX 信汇客商名称改取对方公司名称。
  *   ALTER BY 20261126 19:30 SHIQINGFENG.EX 新增
  ******************************************************************************/
@@ -473,9 +474,9 @@ xh_ar_fact AS (
          , RIGHT(@dt_month, 2) AS `month`
          , ar_bukrs AS company_code
          , CONCAT('XH_', COALESCE(ap_bukrs, 'Z001')) AS cust_code
-         , COALESCE(cap.dim_name, '应收账款-信汇') AS cust_name            -- ALTER BY 20261130 17:58 SHIQINGFENG.EX 客商名称取对方公司名称
+         , COALESCE(cap.desc_azienda0, '应收账款-信汇') AS cust_name       -- ALTER BY 20261130 18:20 SHIQINGFENG.EX 客商名称按公司主数据取对方公司名称
          , CONCAT('XH_', COALESCE(ap_bukrs, 'Z001')) AS cust_head_code
-         , COALESCE(cap.dim_name, '应收账款-信汇') AS cust_head_name       -- 同上（ALTER BY 20261130 17:58 SHIQINGFENG.EX）
+         , COALESCE(cap.desc_azienda0, '应收账款-信汇') AS cust_head_name  -- 同上（ALTER BY 20261130 18:20 SHIQINGFENG.EX）
          , NULL AS cust_branch_code
          , NULL AS cust_branch_name
          , ap_bukrs AS cp_company_code
@@ -531,8 +532,11 @@ xh_ar_fact AS (
       LEFT JOIN aging_seg_cfg seg
         ON x.aging_days >= seg.aging_seg_fr
        AND x.aging_days <= seg.aging_seg_to
-      LEFT JOIN ods.odsfima_v_dim_fi_mr_company cap                        -- ALTER BY 20261130 17:58 SHIQINGFENG.EX 客商名称取对方公司名称
-        ON cap.dim_code = COALESCE(x.ap_bukrs, 'Z001')
+      LEFT JOIN (SELECT DISTINCT cod_azienda                          -- ALTER BY 20261130 18:20 SHIQINGFENG.EX 客商名称改按公司主数据leaf公司取
+                        , desc_azienda0
+                   FROM ods.odsmr_v_sync_azienda_level10
+                  WHERE isleaf = 1) cap
+        ON cap.cod_azienda = COALESCE(x.ap_bukrs, 'Z001')
      WHERE COALESCE(x.ar_bukrs, '') <> COALESCE(x.ap_bukrs, '')
        AND COALESCE(x.ar_bukrs, '') <> ''
        AND x.ar_bukrs NOT IN ('9000', '9002', '9003', '9005', '9008')
@@ -544,9 +548,9 @@ xh_ap_fact AS (
          , RIGHT(@dt_month, 2) AS `month`
          , ap_bukrs AS company_code
          , CONCAT('XH_', COALESCE(ar_bukrs, 'Z001')) AS cust_code
-         , COALESCE(car.dim_name, '应付账款-信汇') AS cust_name            -- ALTER BY 20261130 17:58 SHIQINGFENG.EX 客商名称取对方公司名称
+         , COALESCE(car.desc_azienda0, '应付账款-信汇') AS cust_name       -- ALTER BY 20261130 18:20 SHIQINGFENG.EX 客商名称按公司主数据取对方公司名称
          , CONCAT('XH_', COALESCE(ar_bukrs, 'Z001')) AS cust_head_code
-         , COALESCE(car.dim_name, '应付账款-信汇') AS cust_head_name       -- 同上（ALTER BY 20261130 17:58 SHIQINGFENG.EX）
+         , COALESCE(car.desc_azienda0, '应付账款-信汇') AS cust_head_name  -- 同上（ALTER BY 20261130 18:20 SHIQINGFENG.EX）
          , NULL AS cust_branch_code
          , NULL AS cust_branch_name
          , ar_bukrs AS cp_company_code
@@ -602,8 +606,11 @@ xh_ap_fact AS (
       LEFT JOIN aging_seg_cfg seg
         ON x.aging_days >= seg.aging_seg_fr
        AND x.aging_days <= seg.aging_seg_to
-      LEFT JOIN ods.odsfima_v_dim_fi_mr_company car                        -- ALTER BY 20261130 17:58 SHIQINGFENG.EX 客商名称取对方公司名称
-        ON car.dim_code = COALESCE(x.ar_bukrs, 'Z001')
+      LEFT JOIN (SELECT DISTINCT cod_azienda                          -- ALTER BY 20261130 18:20 SHIQINGFENG.EX 客商名称改按公司主数据leaf公司取
+                        , desc_azienda0
+                   FROM ods.odsmr_v_sync_azienda_level10
+                  WHERE isleaf = 1) car
+        ON car.cod_azienda = COALESCE(x.ar_bukrs, 'Z001')
      WHERE COALESCE(x.ar_bukrs, '') <> COALESCE(x.ap_bukrs, '')
        AND COALESCE(x.ap_bukrs, '') <> ''
        AND x.ap_bukrs NOT IN ('9000', '9002', '9003', '9005', '9008')
