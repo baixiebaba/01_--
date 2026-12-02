@@ -3176,7 +3176,7 @@ IF UPPER(P_SP_NAME) = 'CPM_SP_D2M_COM_M' THEN
     END IF;
 
     /* ALTER BY 20261202 15:32 SHIQINGFENG.EX 新增应收周转同期场景复制调度 */
-    /* 应收周转计算同期场景复制：入参传实际场景（如 2026ACT），过程内部把后三位替换为 LYA 写入同年 LYA 场景 */
+    /* 应收周转计算同期场景复制：入参场景传目标年实际（如 2027ACT），过程内部取上年实际复制到本年同期 */
     IF UPPER(P_SP_NAME) = 'CPM_SP_M2M_ARP_TOV_LYA' THEN
      /* 记录开始时间 */
      V_START_TIME := SYSDATE;

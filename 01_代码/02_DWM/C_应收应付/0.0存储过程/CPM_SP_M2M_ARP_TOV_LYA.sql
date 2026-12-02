@@ -7,17 +7,16 @@ CREATE OR REPLACE PROCEDURE CPM_SP_M2M_ARP_TOV_LYA(
   /*******************************************************************************
    *                              存储过程说明
    *-----------------------------------------------------------------------------
-   * 最后更新时间：20261202 15:48
-   * 本次修改：ALTER BY 20261202 15:48 SHIQINGFENG.EX 目标场景改为入参场景后三位替换为LYA，源场景取入参场景原样。
-   * 上次修改：ALTER BY 20261202 15:25 SHIQINGFENG.EX 新增
+   * 最后更新时间：20261202 15:25
+   * 本次修改：ALTER BY 20261202 15:25 SHIQINGFENG.EX 新增
+   * 上次修改：
    *
    * 过程名称  ：CPM_SP_M2M_ARP_TOV_LYA
-   * 功能描述  ：将入参场景的应收周转计算结果复制到同年 LYA 场景。
+   * 功能描述  ：将上年实际场景的应收周转计算结果复制到本年同期场景。
    * 源表      ：AW_MR9_ARPM03_000001
    * 目标表    ：AW_MR9_ARPM03_000001
    *
    * 修改历史：
-   *   ALTER BY 20261202 15:48 SHIQINGFENG.EX 目标场景改为入参场景后三位替换为LYA，源场景取入参场景原样。
    *   ALTER BY 20261202 15:25 SHIQINGFENG.EX 新增
    *******************************************************************************/
   V_SCENARIO_SRC VARCHAR2(30);
@@ -25,14 +24,9 @@ CREATE OR REPLACE PROCEDURE CPM_SP_M2M_ARP_TOV_LYA(
   V_PERIODO      VARCHAR2(30);
 BEGIN
 
-  /* ALTER BY 20261202 15:48 SHIQINGFENG.EX 源场景取入参原样，目标场景为入参后三位替换为LYA */
-  /* 期间用入参期间，未传时取当前期间（与调度口径一致，按 SYSDATE-13 规避月初跨期） */
-  V_PERIODO      := NVL(NULLIF(TRIM(P_PERIODO), ''), TO_CHAR(SYSDATE - 13, 'MM'));
-  V_SCENARIO_SRC := P_SCENARIO;
-  V_SCENARIO_TGT := CASE
-                      WHEN LENGTH(P_SCENARIO) > 3
-                        THEN SUBSTR(P_SCENARIO, 1, LENGTH(P_SCENARIO) - 3) || 'LYA'
-                    END;
+  V_PERIODO      := LPAD(P_PERIODO, 2, '0');
+  V_SCENARIO_SRC := TO_CHAR(TO_NUMBER(SUBSTR(P_SCENARIO, 1, 4)) - 1) || 'ACT';
+  V_SCENARIO_TGT := SUBSTR(P_SCENARIO, 1, 4) || 'LYA';
   /* 复制范围只按事业部限定，执行日志记录事业部 */
   INSERT INTO ZTAB_CPM_LOG (CPM, STEP, EXECTIME, CREATEBY, COD_SCENARIO, COD_PERIODO, COD_AZIENDA)
   VALUES ('CPM_SP_M2M_ARP_TOV_LYA', 'BEGIN 开始执行', SYSDATE, SESSION_USER, V_SCENARIO_TGT, V_PERIODO, P_BG);
@@ -51,8 +45,7 @@ BEGIN
   INSERT INTO ZTAB_CPM_LOG (CPM, STEP, EXECTIME, CREATEBY, COD_SCENARIO, COD_PERIODO, COD_AZIENDA)
   VALUES ('CPM_SP_M2M_ARP_TOV_LYA', '目标场景删除完成', SYSDATE, SESSION_USER, V_SCENARIO_TGT, V_PERIODO, P_BG);
 
-  /* ALTER BY 20261202 15:48 SHIQINGFENG.EX 复制对象改为入参场景到同年LYA场景 */
-  /* 入参场景数据原样复制到同年 LYA 场景，仅场景标识与审计字段重新赋值 */
+  /* 上年实际场景数据原样复制到本年同期场景，仅场景标识与审计字段重新赋值 */
   BEGIN
   INSERT INTO AW_MR9_ARPM03_000001 (
       OID
