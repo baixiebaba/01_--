@@ -731,7 +731,8 @@ sample_fact AS (
 -- SMS/UREB：按最新装载记录聚合各公司、客商和返利类别的余额。
 sms_sum AS (
     SELECT company_code
-         , org_map.cod_azienda sales_code
+         , org_map.cod_azienda
+         , sales_code
          , sname
          , SUM(yue) AS amount
          , leibie
@@ -746,6 +747,7 @@ sms_sum AS (
      WHERE dt_month = @dt_month
      GROUP BY company_code
             , org_map.cod_azienda
+            , sales_code
             , sname
             , leibie
      HAVING SUM(yue) <> 0
@@ -753,7 +755,7 @@ sms_sum AS (
 -- SMS/UREB：标准化为窄事实接口。
 sms_fact AS (
     SELECT @dt_month AS dt_month, LEFT(@dt_month, 4) AS `year`, RIGHT(@dt_month, 2) AS `month`
-         , company_code AS company_code, sales_code AS cust_code, sname AS cust_name
+         , cod_azienda AS company_code, sales_code AS cust_code, sname AS cust_name
          , NULL AS cust_head_code, NULL AS cust_head_name
          , NULL AS cust_branch_code, NULL AS cust_branch_name
          , NULL AS cp_company_code, NULL AS country_code, NULL AS country_name
