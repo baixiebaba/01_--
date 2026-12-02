@@ -12,8 +12,9 @@ CREATE OR REPLACE PROCEDURE CPM_SP_CALLCPM
     P_CATE              IN VARCHAR2     -- 数据类别
 ) AS
 /*******************************************************************************
- * 最后更新时间：20261130 10:24 shiqingfeng.ex
-   上一版本信息：20261124 17:21 SONGYAOHUI.EX
+ * 最后更新时间：20261202 15:32 shiqingfeng.ex
+   上一版本信息：20261130 15:34 FENGJIANFENG.ex
+
  * 存储过程名称：CPM_SP_CALLCPM
  * 功能描述：动态调用存储过程
  * 创建日期：2026-01-28
@@ -43,6 +44,8 @@ CREATE OR REPLACE PROCEDURE CPM_SP_CALLCPM
  *   V21.0  2026-11-24  [SONGYUANKUN.EX] TVS传国际营销
  *   V22.0  2026-11-24  [SONGYAOHUI.EX] CPM_SP_M2M_REV_M 视像与TVS拆分锁定范围：入参 SX 按 CXC010 当期有效公司锁定；入参含 2907-2910 任一家锁定四家；仅对 CPM_SP_M2M_REV_M 生效，其他程序传 SX 口径不变；V_ENTITY 外层加 DISTINCT 去重
  *   V23.0  2026-11-30  [SHIQINGFENG.EX] 应收周转上线新增存储过程
+ *   V24.0  2026-11-30  [FENGJIANFENG.EX] 五八分类及毛利率分析上线新增存储过程
+ *   V25.0  2026-12-02  [SHIQINGFENG.EX] 应收周转计算新增同期场景复制调度 CPM_SP_M2M_ARP_TOV_LYA
  *******************************************************************************/
 
     -- ==================== 变量声明 ====================
@@ -3172,6 +3175,35 @@ IF UPPER(P_SP_NAME) = 'CPM_SP_D2M_COM_M' THEN
       COMMIT;
     END IF;
 
+    /* ALTER BY 20261202 15:32 SHIQINGFENG.EX 新增应收周转同期场景复制调度 */
+    /* 应收周转计算同期场景复制：入参传实际场景（如 2026ACT），过程内部把后三位替换为 LYA 写入同年 LYA 场景 */
+    IF UPPER(P_SP_NAME) = 'CPM_SP_M2M_ARP_TOV_LYA' THEN
+     /* 记录开始时间 */
+     V_START_TIME := SYSDATE;
+
+     INSERT INTO ZTAB_CPM_LOG(SESSION_ID,CPM,STEP,EXECTIME,CREATEBY,COD_SCENARIO,COD_PERIODO,COD_AZIENDA
+     ,D2M_LOCK,M2S_LOCK,S2S_LOCK
+     )
+     VALUES (V_SESSION_ID,'CPM_SP_CALLCPM','应收周转计算同期场景复制'||'-'||P_SP_NAME||'-运行开始',V_START_TIME,SESSION_USER,V_SCENARIO,V_PERIODO,P_BG
+     ,V_D2M_LOCK,V_M2S_LOCK,V_S2S_LOCK
+     );
+     COMMIT;
+
+       EXECUTE IMMEDIATE 'BEGIN CPM_SP_M2M_ARP_TOV_LYA(:1, :2, :3, :4); END;'
+       USING V_SCENARIO, V_PERIODO, P_BG, SESSION_USER;
+
+     /* 记录结束时间 */
+     V_END_TIME := SYSDATE;
+
+     INSERT INTO ZTAB_CPM_LOG(SESSION_ID,CPM,STEP,EXECTIME,CREATEBY,COD_SCENARIO,COD_PERIODO,COD_AZIENDA,REMARK
+                              ,D2M_LOCK,M2S_LOCK,S2S_LOCK
+                              )
+     VALUES (V_SESSION_ID,'CPM_SP_CALLCPM','应收周转计算同期场景复制'||'-'||P_SP_NAME||'-运行结束！',V_END_TIME,SESSION_USER,V_SCENARIO,V_PERIODO,P_BG,'耗时：'||EXTRACT(HOUR FROM (V_END_TIME-V_START_TIME)) ||'小时'||EXTRACT(MINUTE FROM (V_END_TIME-V_START_TIME))||'分钟'||EXTRACT(SECOND FROM (V_END_TIME-V_START_TIME))||'秒'
+                              ,V_D2M_LOCK,V_M2S_LOCK,V_S2S_LOCK
+                              );
+     COMMIT;
+    END IF;
+
 -- P_EXP（模块/EXP_TYPE）取本过程的 P_DATA_GOAL，调度时须传 ARP1，不能为空
     IF UPPER(P_SP_NAME) = 'CPM_SP_S2S_TDAYS_M' THEN
       --记录开始时间
@@ -3258,6 +3290,67 @@ IF UPPER(P_SP_NAME) = 'CPM_SP_D2M_COM_M' THEN
 
     END IF;
     /* add by shiqingfeng.ex 20261130 10:24 应收周转上线新增结束 */
+    
+    
+--分渠道销售明细表数据生成  ALTER BY fengjianfeng.ex 20261120
+    IF UPPER(P_SP_NAME) = 'CPM_SP_M2M_REV_CHL_M' THEN
+  --记录开始时间
+     V_START_TIME := SYSDATE;
+
+     INSERT INTO ZTAB_CPM_LOG(SESSION_ID,CPM,STEP,EXECTIME,CREATEBY,COD_SCENARIO,COD_PERIODO,COD_AZIENDA
+     ,D2M_LOCK,M2S_LOCK,S2S_LOCK
+     )
+     VALUES (V_SESSION_ID,'CPM_SP_CALLCPM','分渠道销售明细表数据生成'||'-'||P_SP_NAME||'-运行开始',V_START_TIME,SESSION_USER,V_SCENARIO,V_PERIODO,''
+     ,V_D2M_LOCK,V_M2S_LOCK,V_S2S_LOCK
+     );
+     COMMIT;
+       EXECUTE IMMEDIATE 'BEGIN CPM_SP_M2M_REV_CHL_M(:1, :2, :3, :4, :5); END;'
+       USING V_SCENARIO, V_PERIODO, V_AZIENDA, P_BG, SESSION_USER;
+   -- 记录结束时间
+      V_END_TIME := SYSDATE;
+
+      INSERT INTO ZTAB_CPM_LOG(SESSION_ID,CPM,STEP,EXECTIME,CREATEBY,COD_SCENARIO,COD_PERIODO,COD_AZIENDA,REMARK
+                               ,D2M_LOCK,M2S_LOCK,S2S_LOCK
+                               )
+      VALUES (V_SESSION_ID,'CPM_SP_CALLCPM','分渠道销售明细表数据生成'||'-'||P_SP_NAME||'-运行结束！',V_END_TIME,SESSION_USER,V_SCENARIO,V_PERIODO,V_AZIENDA||'-'||P_BG,'耗时：'||EXTRACT(HOUR FROM (V_END_TIME-V_START_TIME)) ||'小时'||EXTRACT(MINUTE FROM (V_END_TIME-V_START_TIME))||'分钟'||EXTRACT(SECOND FROM (V_END_TIME-V_START_TIME))||'秒'
+                               ,V_D2M_LOCK,V_M2S_LOCK,V_S2S_LOCK
+                               );
+      COMMIT;
+
+    END IF;
+	
+--五分类八分类毛利率表数据生成  ALTER BY fengjianfeng.ex 20261120
+    IF UPPER(P_SP_NAME) = 'CPM_SP_M2A_REV_CLASS_M' THEN
+  --记录开始时间
+     V_START_TIME := SYSDATE;
+
+     INSERT INTO ZTAB_CPM_LOG(SESSION_ID,CPM,STEP,EXECTIME,CREATEBY,COD_SCENARIO,COD_PERIODO,COD_AZIENDA
+     ,D2M_LOCK,M2S_LOCK,S2S_LOCK
+     )
+     VALUES (V_SESSION_ID,'CPM_SP_CALLCPM','五分类八分类毛利率表数据生成'||'-'||P_SP_NAME||'-运行开始',V_START_TIME,SESSION_USER,V_SCENARIO,V_PERIODO,''
+     ,V_D2M_LOCK,V_M2S_LOCK,V_S2S_LOCK
+     );
+     COMMIT;
+       EXECUTE IMMEDIATE 'BEGIN CPM_SP_M2A_REV_CLASS_M(:1, :2, :3, :4); END;'
+       USING V_SCENARIO, V_PERIODO, P_BG, SESSION_USER;
+   -- 记录结束时间
+      V_END_TIME := SYSDATE;
+
+      INSERT INTO ZTAB_CPM_LOG(SESSION_ID,CPM,STEP,EXECTIME,CREATEBY,COD_SCENARIO,COD_PERIODO,COD_AZIENDA,REMARK
+                               ,D2M_LOCK,M2S_LOCK,S2S_LOCK
+                               )
+      VALUES (V_SESSION_ID,'CPM_SP_CALLCPM','五分类八分类毛利率表数据生成'||'-'||P_SP_NAME||'-运行结束！',V_END_TIME,SESSION_USER,V_SCENARIO,V_PERIODO,V_AZIENDA||'-'||P_BG,'耗时：'||EXTRACT(HOUR FROM (V_END_TIME-V_START_TIME)) ||'小时'||EXTRACT(MINUTE FROM (V_END_TIME-V_START_TIME))||'分钟'||EXTRACT(SECOND FROM (V_END_TIME-V_START_TIME))||'秒'
+                               ,V_D2M_LOCK,V_M2S_LOCK,V_S2S_LOCK
+                               );
+      COMMIT;
+
+    END IF;
+    
+    
+    
+    
+    
+    
 /* P6判断是否存在正在执行的程序，删除已经执行完成的记录 */
 UPDATE ZTAB_CPM_PARAM SET FLAG = 'END' WHERE SOID = V_RUN_ROWID;
 
