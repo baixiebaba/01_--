@@ -7,9 +7,9 @@ CREATE OR REPLACE PROCEDURE CPM_SP_D2M_ARP_M(
   /*******************************************************************************
    *                              存储过程说明
    *-----------------------------------------------------------------------------
-   * 最后更新时间：20261126 19:30
-   * 本次修改：ALTER BY 20261126 19:30 SHIQINGFENG.EX 新增
-   * 上次修改：
+   * 最后更新时间：20261203 14:10
+   * 本次修改：ALTER BY 20261203 14:10 SHIQINGFENG.EX 出库退货取数限定公司范围，6752只取出库、26%只取退货。
+   * 上次修改：ALTER BY 20261126 19:30 SHIQINGFENG.EX 新增
    *
    * 过程名称  ：CPM_SP_D2M_ARP_M
    * 功能描述  ：DWD->DWM往来账龄数据抽取
@@ -17,6 +17,7 @@ CREATE OR REPLACE PROCEDURE CPM_SP_D2M_ARP_M(
    * 目标表    ：AW_MR9_ARPM01_000001
    *
    * 修改历史：
+   *   ALTER BY 20261203 14:10 SHIQINGFENG.EX 出库退货取数限定公司范围，6752只取出库、26%只取退货。
    *   ALTER BY 20261126 19:30 SHIQINGFENG.EX 新增
    *******************************************************************************/
   V_SCENARIO      VARCHAR2(30);
@@ -574,7 +575,20 @@ BEGIN
                 AND S.LOCK_FLAG = 'Y'
        )
        
-       AND (T.COD_CONTO LIKE 'S600101%' OR T.COD_CONTO LIKE 'S600102%')
+       /* ALTER BY 20261203 14:10 SHIQINGFENG.EX 公司限定 67%/68%/26%/6515；6752 只取出库、26% 只取退货 */
+       AND (
+             TRIM(T.COD_AZIENDA) LIKE '67%'
+          OR TRIM(T.COD_AZIENDA) LIKE '68%'
+          OR TRIM(T.COD_AZIENDA) LIKE '26%'
+          OR TRIM(T.COD_AZIENDA) = '6515'
+       )
+       AND (
+             (TRIM(T.COD_AZIENDA) = '6752' AND T.COD_CONTO LIKE 'S600101%')
+          OR (TRIM(T.COD_AZIENDA) LIKE '26%' AND T.COD_CONTO LIKE 'S600102%')
+          OR (TRIM(T.COD_AZIENDA) <> '6752'
+              AND TRIM(T.COD_AZIENDA) NOT LIKE '26%'
+              AND (T.COD_CONTO LIKE 'S600101%' OR T.COD_CONTO LIKE 'S600102%'))
+       )
        AND NVL(T.SRC_DETAIL, 'ZZZZ') NOT LIKE '%LM'
        AND (NVL(T.SRC_DETAIL, 'ZZZZ') <> 'ADJM01' OR T.D_ADJ_TYPE = 'REV_01_201')
        
@@ -872,6 +886,230 @@ BEGIN
        , SESSION_USER AS USERUPD
     FROM AGG_FACT;
 END;
+
+BEGIN
+  /* 特殊调账：6515、26% 公司出库退货汇总取反，分别挂到 C015 与 2600 的指定客商和利润中心 */
+  /* ALTER BY 20261203 14:10 SHIQINGFENG.EX 新增 6515 与 26% 出库退货冲销调账行 */
+  INSERT INTO AW_MR9_ARPM01_000001 (
+      OID
+    , COD_SCENARIO
+    , COD_PERIODO
+    , COD_AZIENDA
+    , COD_CATEGORIA
+    , SRC_DETAIL
+    , CUST_CODE
+    , CUST_NAME
+    , CUST_HEAD_CODE
+    , CUST_HEAD_NAME
+    , CUST_BRANCH_CODE
+    , CUST_BRANCH_NAME
+    , COD_AZI_CTP
+    , COUNTRY_CODE
+    , COUNTRY_NAME
+    , ACCT_SRC_CODE
+    , ACCT_REC_CODE
+    , ACCT_MAP_CODE
+    , LE_AGE_FLAG
+    , ME_AGE_FLAG
+    , MB_AGE_FLAG
+    , GRP_SCOPE
+    , D_CHANNEL
+    , D_CHANNEL_BU
+    , D_CC_CUSTGRP
+    , D_ONOFFLINE
+    , COD_DEST2
+    , COD_DEST3
+    , D_SALE_DEPT
+    , NATURE_L1_NAME
+    , NATURE_L2_NAME
+    , NATURE_L3_NAME
+    , UFEE_UREB_FLAG
+    , ECLS_FLAG
+    , PAY_TERM_CODE
+    , PAY_TERM_DESC
+    , EXCHANGE_RATE_EVAL_FLAG
+    , TAX_RATE
+    , COD_VALUTA
+    , COD_VALUTA_ORIGINARIA
+    , BCY_0_AMT
+    , BCY_1_AMT
+    , BCY_2_AMT
+    , BCY_3_AMT
+    , BCY_4_AMT
+    , BCY_5_AMT
+    , BCY_6_AMT
+    , BCY_7_AMT
+    , BCY_8_AMT
+    , BCY_9_AMT
+    , BCY_10_AMT
+    , BCY_11_AMT
+    , BCY_12_AMT
+    , BCY_13_AMT
+    , BCY_14_AMT
+    , BCY_15_AMT
+    , QCY_0_AMT
+    , QCY_1_AMT
+    , QCY_2_AMT
+    , QCY_3_AMT
+    , QCY_4_AMT
+    , QCY_5_AMT
+    , QCY_6_AMT
+    , QCY_7_AMT
+    , QCY_8_AMT
+    , QCY_9_AMT
+    , QCY_10_AMT
+    , QCY_11_AMT
+    , QCY_12_AMT
+    , QCY_13_AMT
+    , QCY_14_AMT
+    , QCY_15_AMT
+    , SYSTEM_SRC
+    , D_ADJ_TYPE
+    , PROVENIENZA
+    , DATEUPD
+    , USERUPD
+  )
+  SELECT NEWID() AS OID
+       , V_SCENARIO AS COD_SCENARIO
+       , V_PERIODO AS COD_PERIODO
+       , A.COD_AZIENDA
+       , 'ZAMOUNT' AS COD_CATEGORIA
+       , A.SRC_DETAIL
+       , A.CUST_CODE
+       , A.CUST_CODE AS CUST_NAME
+       , A.CUST_CODE AS CUST_HEAD_CODE
+       , A.CUST_CODE AS CUST_HEAD_NAME
+       , NULL AS CUST_BRANCH_CODE
+       , NULL AS CUST_BRANCH_NAME
+       , NULL AS COD_AZI_CTP
+       , NULL AS COUNTRY_CODE
+       , NULL AS COUNTRY_NAME
+       , '1122000000' AS ACCT_SRC_CODE
+       , '1122000000' AS ACCT_REC_CODE
+       , '1122000000' AS ACCT_MAP_CODE
+       , NULL AS LE_AGE_FLAG
+       , NULL AS ME_AGE_FLAG
+       , NULL AS MB_AGE_FLAG
+       , NULL AS GRP_SCOPE
+       , NULL AS D_CHANNEL
+       , NULL AS D_CHANNEL_BU
+       , NULL AS D_CC_CUSTGRP
+       , NULL AS D_ONOFFLINE
+       , A.COD_DEST2
+       , NULL AS COD_DEST3
+       , NULL AS D_SALE_DEPT
+       , NULL AS NATURE_L1_NAME
+       , NULL AS NATURE_L2_NAME
+       , NULL AS NATURE_L3_NAME
+       , NULL AS UFEE_UREB_FLAG
+       , NULL AS ECLS_FLAG
+       , NULL AS PAY_TERM_CODE
+       , NULL AS PAY_TERM_DESC
+       , NULL AS EXCHANGE_RATE_EVAL_FLAG
+       , NULL AS TAX_RATE
+       , A.COD_VALUTA
+       , A.COD_VALUTA AS COD_VALUTA_ORIGINARIA
+       , A.BCY_AMT AS BCY_0_AMT
+       , A.BCY_AMT AS BCY_1_AMT
+       , 0 AS BCY_2_AMT
+       , 0 AS BCY_3_AMT
+       , 0 AS BCY_4_AMT
+       , 0 AS BCY_5_AMT
+       , 0 AS BCY_6_AMT
+       , 0 AS BCY_7_AMT
+       , 0 AS BCY_8_AMT
+       , 0 AS BCY_9_AMT
+       , 0 AS BCY_10_AMT
+       , 0 AS BCY_11_AMT
+       , 0 AS BCY_12_AMT
+       , 0 AS BCY_13_AMT
+       , 0 AS BCY_14_AMT
+       , 0 AS BCY_15_AMT
+       , A.QCY_AMT AS QCY_0_AMT
+       , A.QCY_AMT AS QCY_1_AMT
+       , 0 AS QCY_2_AMT
+       , 0 AS QCY_3_AMT
+       , 0 AS QCY_4_AMT
+       , 0 AS QCY_5_AMT
+       , 0 AS QCY_6_AMT
+       , 0 AS QCY_7_AMT
+       , 0 AS QCY_8_AMT
+       , 0 AS QCY_9_AMT
+       , 0 AS QCY_10_AMT
+       , 0 AS QCY_11_AMT
+       , 0 AS QCY_12_AMT
+       , 0 AS QCY_13_AMT
+       , 0 AS QCY_14_AMT
+       , 0 AS QCY_15_AMT
+       , 'TA' AS SYSTEM_SRC
+       , 'ZZZZ' AS D_ADJ_TYPE
+       , 'CPM_SP_D2M_ARP_M' AS PROVENIENZA
+       , SYSDATE AS DATEUPD
+       , SESSION_USER AS USERUPD
+    FROM (
+           /* 6515 汇总挂 C015/190906000；26% 汇总挂 2600/1000712/190023000。
+              金额取汇总的相反数：账龄口径为 0-REV，故此处用 SUM(REV) 与之抵消 */
+           SELECT CASE
+                    WHEN TRIM(T.COD_AZIENDA) = '6515'
+                      THEN '6515'
+                    ELSE '2600'
+                  END AS COD_AZIENDA
+                , 'ZTSO04_' || CASE
+                                 WHEN T.COD_CONTO LIKE 'S600101%'
+                                   THEN 'CK'
+                                 ELSE 'TH'
+                               END AS SRC_DETAIL
+                , CASE
+                    WHEN TRIM(T.COD_AZIENDA) = '6515'
+                      THEN 'C015'
+                    ELSE '1000712'
+                  END AS CUST_CODE
+                , CASE
+                    WHEN TRIM(T.COD_AZIENDA) = '6515'
+                      THEN '190906000'
+                    ELSE '190023000'
+                  END AS COD_DEST2
+                , ROUND(SUM(NVL(T.BCY_REV, 0)), 2) AS BCY_AMT
+                , ROUND(SUM(NVL(T.ORG_REV, 0)), 2) AS QCY_AMT
+                , MAX(T.COD_VALUTA) AS COD_VALUTA
+             FROM TGK_FIMA_HISENSE.AW_MR9_REVM01_000001 T
+            WHERE T.COD_SCENARIO = V_SCENARIO
+              AND T.COD_PERIODO = V_PERIODO
+              AND T.COD_AZIENDA IN (
+                    SELECT S.ELEM AS ELEM
+                      FROM SESSION_AZIENDA_LIST S
+                     WHERE S.SESSION_ID = V_SESSION_ID
+                       AND S.LOCK_FLAG = 'Y'
+              )
+              AND (TRIM(T.COD_AZIENDA) = '6515' OR TRIM(T.COD_AZIENDA) LIKE '26%')
+              AND (T.COD_CONTO LIKE 'S600101%' OR T.COD_CONTO LIKE 'S600102%')
+              AND NVL(T.SRC_DETAIL, 'ZZZZ') NOT LIKE '%LM'
+              AND (NVL(T.SRC_DETAIL, 'ZZZZ') <> 'ADJM01' OR T.D_ADJ_TYPE = 'REV_01_201')
+              AND NVL(T.COD_CATEGORIA, 'ZZZZ') NOT IN ('GA00_PA_IN', 'GA00_PA_OUT')
+            GROUP BY CASE
+                       WHEN TRIM(T.COD_AZIENDA) = '6515'
+                         THEN '6515'
+                       ELSE '2600'
+                     END
+                   , 'ZTSO04_' || CASE
+                                    WHEN T.COD_CONTO LIKE 'S600101%'
+                                      THEN 'CK'
+                                    ELSE 'TH'
+                                  END
+                   , CASE
+                       WHEN TRIM(T.COD_AZIENDA) = '6515'
+                         THEN 'C015'
+                       ELSE '1000712'
+                     END
+                   , CASE
+                       WHEN TRIM(T.COD_AZIENDA) = '6515'
+                         THEN '190906000'
+                       ELSE '190023000'
+                     END
+           HAVING ROUND(SUM(NVL(T.BCY_REV, 0)), 2) <> 0
+         ) A;
+END;
+
 
   /* 更新重分类标识及集团归属范围：按账套+公司+有效客商开窗（管理分公司加利润中心），
      科目由ACCT_SRC_CODE传入重分类函数，有主户时优先主户编码。 */
