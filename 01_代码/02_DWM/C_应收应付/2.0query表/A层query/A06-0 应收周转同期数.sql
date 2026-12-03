@@ -114,15 +114,15 @@ SELECT
      , NVL(DEST3_GERARCHIA_FLAT.DESC_DEST3_ELEGER4,
    DEST3_GERARCHIA_FLAT.DESC_DEST3_ELEGER5)      AS DESC_DEST3_ELEGER4       /* 业务范围4级名称 */
  /* 金额：同期口径，逐期汇总 */
-     , NVL(SUM(B.AR_AMT), 0)                       AS AR_AMT                   /* 期末应收账款占用 */
-     , NVL(SUM(B.F1_ODUE_AMT), 0)                  AS F1_ODUE_AMT              /* 因素1-超期款金额 */
-     , NVL(SUM(B.F2_EPAY_AMT), 0)                  AS F2_EPAY_AMT              /* 因素2-提前回款金额 */
-     , NVL(SUM(B.F3_ECR_AMT), 0)                   AS F3_ECR_AMT               /* 因素3-电商零售销售节奏 */
-     , NVL(SUM(B.F4_UREB_AMT), 0)                  AS F4_UREB_AMT              /* 因素4-已确认未兑现返利余额 */
-     , NVL(SUM(B.F5_UFEE_AMT), 0)                  AS F5_UFEE_AMT              /* 因素5-已账扣未报账的欠付费用 */
-     , NVL(SUM(B.F6_INVSM_AMT), 0)                 AS F6_INVSM_AMT             /* 因素6-开票样机额度 */
-     , NVL(SUM(B.F7_GSUB_AMT), 0)                  AS F7_GSUB_AMT              /* 因素7-国补未回款影响金额 */
-     , NVL(SUM(B.F8_ADJ_AMT), 0)                   AS F8_ADJ_AMT               /* 因素8手工导入因素 */
+     , SUM(NVL(B.AR_AMT, 0))                       AS AR_AMT                   /* 期末应收账款占用 */
+     , SUM(NVL(B.F1_ODUE_AMT, 0))                  AS F1_ODUE_AMT              /* 因素1-超期款金额 */
+     , SUM(NVL(B.F2_EPAY_AMT, 0))                  AS F2_EPAY_AMT              /* 因素2-提前回款金额 */
+     , SUM(NVL(B.F3_ECR_AMT, 0))                   AS F3_ECR_AMT               /* 因素3-电商零售销售节奏 */
+     , SUM(NVL(B.F4_UREB_AMT, 0))                  AS F4_UREB_AMT              /* 因素4-已确认未兑现返利余额 */
+     , SUM(NVL(B.F5_UFEE_AMT, 0))                  AS F5_UFEE_AMT              /* 因素5-已账扣未报账的欠付费用 */
+     , SUM(NVL(B.F6_INVSM_AMT, 0))                 AS F6_INVSM_AMT             /* 因素6-开票样机额度 */
+     , SUM(NVL(B.F7_GSUB_AMT, 0))                  AS F7_GSUB_AMT              /* 因素7-国补未回款影响金额 */
+     , SUM(NVL(B.F8_ADJ_AMT, 0))                   AS F8_ADJ_AMT               /* 因素8手工导入因素 */
  /* 更新信息 */
      , MAX(B.DATEUPD)                              AS DATEUPD                  /* 更新时间 */
      , MAX(B.USERUPD)                              AS USERUPD                  /* 更新人 */
