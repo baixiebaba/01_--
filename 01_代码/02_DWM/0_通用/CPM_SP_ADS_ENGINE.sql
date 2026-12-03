@@ -7,10 +7,12 @@ CREATE OR REPLACE PROCEDURE CPM_SP_ADS_ENGINE(P_SCENARIO   IN VARCHAR2,  -- 场�
 AS 
  
   /*************************************************** 
-  最后更新时间：20260923 
+  最后更新时间：20261202 
+  本次修改：ALTER BY 20261202 15:55 SHIQINGFENG.EX 同期四个口径改取 LYA 场景，同期年初与 1 月的同期上月取上一年 LYA 
   名        称：CPM_SP_ADS_ENGINE - 配置驱动的取数引擎 
-  版        本：V4（V2 = 整表聚合版；V3 = 新增事业部参数 P_BG； 
-                V4 = 写入分支粒度由「配置行」改为「源表」+ 条件聚合，解决 SQL 超长） 
+  版        本：V5（V2 = 整表聚合版；V3 = 新增事业部参数 P_BG； 
+                V4 = 写入分支粒度由「配置行」改为「源表」+ 条件聚合，解决 SQL 超长； 
+                V5 = 同期当月/同期累计/同期年初/同期上月 四个口径改取 LYA 场景） 
   用        途：按参数从配置表 AW_RUL_PIVOTX_000001 捞出对应模块的规则行， 
                把源表的金额按口径算好后写入目标表。 
                配置行数会持续增长，改配置不需要改代码、不需要重新部署。 
@@ -130,6 +132,9 @@ AS
   V_PERIODO_PRE  VARCHAR2(10);     -- 上一月期间；期间为 01 时取 12 
   V_SCENARIO_LY  VARCHAR2(30);     -- 上年场景，后缀与参数一致 
   V_SCENARIO_LY2 VARCHAR2(30);     -- 上上年场景 
+  -- ALTER BY 20261202 15:55 SHIQINGFENG.EX 新增 LYA 场景变量，同期四个口径改用此场景 
+  V_SCENARIO_LYA VARCHAR2(30);     -- LYA 场景：场景参数后三位替换为 LYA（同期口径取数用） 
+  V_SCENARIO_LYA_PRE VARCHAR2(30); -- 上一年 LYA 场景：同期年初、1 月的同期上月取这个 
   V_SUFFIX       VARCHAR2(10);     -- 场景后缀，如 ACT / BGT 
   V_YEAR4        VARCHAR2(4);      -- 场景前 4 位，年份 
   V_YYYYMM       VARCHAR2(6);      -- 年份 + 期间，用于比对生效/失效时间 
@@ -203,16 +208,17 @@ AS
      把一个取数口径编译成一段静态 WHERE 片段（只产出文本，此处不执行）。 
      P_DIV 返回聚合除数：只有滚动平均 RA-N 要除以 N，其余都是 1。 
  
-     口径与场景/期间对照（V_SCENARIO_LY=上年同后缀，V_PERIODO_PRE=上月）： 
-       LYCM   同期当月数            上年                    参数期间 
-       LYCUM  同期累计数            上年                    01 ~ 参数期间 
+    -- ALTER BY 20261202 15:55 SHIQINGFENG.EX 口径对照表同步：同期口径取 LYA 场景 
+     口径与场景/期间对照（V_SCENARIO_LYA=参数场景后三位换 LYA，V_SCENARIO_LYA_PRE=上一年 LYA，V_PERIODO_PRE=上月）： 
+       LYCM   同期当月数            LYA 场景                参数期间 
+       LYCUM  同期累计数            LYA 场景                01 ~ 参数期间 
        LMCM   上月当月数            期间=1 时上年，否则本年    期间=1 时 12，否则 参数期间-1 
        LMCUM  上月累计数            同上                    期间=1 时 12~12，否则 01 ~ 参数期间-1 
        CM     当月数                参数场景                参数期间 
        CYCUM  本年累计数            参数场景                01 ~ 参数期间 
        YBCM   年初当月数            上年                    12 
-       LYYBCM 同期年初当月数        上上年                  12 
-       LYLMCM 同期上月当月数        上年                    期间=1 时 12，否则 参数期间-1 
+       LYYBCM 同期年初当月数        上一年 LYA 场景         12 
+       LYLMCM 同期上月当月数        LYA 场景；1月取上年LYA  期间=1 时 12，否则 参数期间-1 
        REFnCM  / REFnCUM  / REF1YBCM / REF1LMCM 
              参考场景n（读 SCENARIO 表的 COD_SCENARIO_RIFn，与 COD_SCENARIO 同形） 
                REF1YBCM = 参考场景1 的【上一年】12 月（不是参考场景1 本身的 12 月） 
@@ -280,19 +286,20 @@ AS
     ------------------------------------------------------------------ 
     -- 其余口径：场景 + 期间区间 
     ------------------------------------------------------------------ 
+    -- ALTER BY 20261202 15:55 SHIQINGFENG.EX 同期四个口径改取 LYA 场景，其中同期年初与 1 月的同期上月取上一年 LYA 
     CASE V_CODE 
       WHEN 'LYCM' THEN                                    -- 同期当月数 
-        V_SCEN := V_SCENARIO_LY;    V_FROM := V_PERIODO;     V_TO := V_PERIODO; 
+        V_SCEN := V_SCENARIO_LYA;   V_FROM := V_PERIODO;     V_TO := V_PERIODO; 
       WHEN 'LYCUM' THEN                                   -- 同期累计数 
-        V_SCEN := V_SCENARIO_LY;    V_FROM := '01';          V_TO := V_PERIODO; 
+        V_SCEN := V_SCENARIO_LYA;   V_FROM := '01';          V_TO := V_PERIODO; 
       WHEN 'CM' THEN                                      -- 当月数 
         V_SCEN := V_SCENARIO;       V_FROM := V_PERIODO;     V_TO := V_PERIODO; 
       WHEN 'CYCUM' THEN                                   -- 本年累计数 
         V_SCEN := V_SCENARIO;       V_FROM := '01';          V_TO := V_PERIODO; 
       WHEN 'YBCM' THEN                                    -- 年初当月数（上年12月） 
         V_SCEN := V_SCENARIO_LY;    V_FROM := '12';          V_TO := '12'; 
-      WHEN 'LYYBCM' THEN                                  -- 同期年初当月数（上上年12月） 
-        V_SCEN := V_SCENARIO_LY2;   V_FROM := '12';          V_TO := '12'; 
+      WHEN 'LYYBCM' THEN                                  -- 同期年初当月数（上一年 LYA 场景 12 月） 
+        V_SCEN := V_SCENARIO_LYA_PRE; V_FROM := '12';        V_TO := '12'; 
       WHEN 'LMCM' THEN                                    -- 上月当月数 
         IF V_PERIODO = '01' THEN 
           V_SCEN := V_SCENARIO_LY;  V_FROM := '12';          V_TO := '12'; 
@@ -306,11 +313,10 @@ AS
           V_SCEN := V_SCENARIO;     V_FROM := '01';          V_TO := V_PERIODO_PRE; 
         END IF; 
       WHEN 'LYLMCM' THEN                                  -- 同期上月当月数 
-        V_SCEN := V_SCENARIO_LY; 
         IF V_PERIODO = '01' THEN 
-          V_FROM := '12'; 
+          V_SCEN := V_SCENARIO_LYA_PRE;  V_FROM := '12'; 
         ELSE 
-          V_FROM := V_PERIODO_PRE; 
+          V_SCEN := V_SCENARIO_LYA;      V_FROM := V_PERIODO_PRE; 
         END IF; 
         V_TO := V_FROM; 
       WHEN 'REF1CM' THEN                                  -- 参考场景1当月数 
@@ -398,6 +404,9 @@ BEGIN
   V_YEAR4        := SUBSTR(V_SCENARIO, 1, 4); 
   V_YYYYMM       := V_YEAR4 || V_PERIODO; 
   V_SCENARIO_LY  := TO_CHAR(TO_NUMBER(V_YEAR4) - 1, 'FM0000') || V_SUFFIX; 
+  -- ALTER BY 20261202 15:55 SHIQINGFENG.EX 同期口径改取 LYA 场景：当年 LYA 与上一年 LYA 两个变量 
+  V_SCENARIO_LYA := SUBSTR(V_SCENARIO, 1, LENGTH(V_SCENARIO) - 3) || 'LYA'; 
+  V_SCENARIO_LYA_PRE := TO_CHAR(TO_NUMBER(V_YEAR4) - 1, 'FM0000') || 'LYA'; 
   V_SCENARIO_LY2 := TO_CHAR(TO_NUMBER(V_YEAR4) - 2, 'FM0000') || V_SUFFIX; 
   V_PERIODO_PRE  := CASE WHEN V_PERIODO = '01' THEN '12' 
                          ELSE LPAD(TO_CHAR(TO_NUMBER(V_PERIODO) - 1), 2, '0') END; 

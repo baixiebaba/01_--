@@ -1,14 +1,15 @@
 /*******************************************************************************
  *                                  查询说明
  *-----------------------------------------------------------------------------
- * 最后更新时间：20261120 18:38
- * 本次修改：ALTER BY 20261120 18:38 SHIQINGFENG.EX 新增销售部门层级七/六/五级分类字段，渠道层级分类字段改名前缀。
- * 上次修改：ALTER BY 20261110 19:32 SHIQINGFENG.EX 输出新增数据分类字段SRC_DETAIL，标识收入数据来源。
+ * 最后更新时间：20261202 17:20
+ * 本次修改：ALTER BY 20261202 17:20 SHIQINGFENG.EX 同期数据改取 LYA 场景：当年 LYA 取同期当月与累计，上一年 LYA 取年初 12 月。
+ * 上次修改：ALTER BY 20261120 18:38 SHIQINGFENG.EX 新增销售部门层级七/六/五级分类字段，渠道层级分类字段改名前缀。
  *
  * 查询名称  ：应收周转收入明细表-周转收入明细
  * 源表      ：AW_MR9_ARPM03_000001、TGK_FIMA_HISENSE.V_ED_D_CHANNEL_FLAT、TGK_FIMA_HISENSE.ED_D_SALE_DEPT_GERARCHIA_FLAT、TGK_FIMA_HISENSE.DEST3_GERARCHIA_FLAT 等，详见正文。
  *
  * 修改历史：
+ *   ALTER BY 20261202 17:20 SHIQINGFENG.EX 同期数据改取 LYA 场景：当年 LYA 取同期当月与累计，上一年 LYA 取年初 12 月。
  *   ALTER BY 20261120 18:38 SHIQINGFENG.EX 新增销售部门层级七/六/五级分类字段，渠道层级分类字段改名前缀。
  *   ALTER BY 20261110 19:32 SHIQINGFENG.EX 输出新增数据分类字段SRC_DETAIL，标识收入数据来源。
  *   ALTER BY 20261109 17:52 SHIQINGFENG.EX 金额全为0的记录不再输出。
@@ -19,8 +20,9 @@
  *   ALTER BY 20261102 17:36 SHIQINGFENG.EX 按规范补查询说明文件头（查询名称+源表），未修改业务主体。
  *******************************************************************************/
 WITH
-/* 单次扫表: 本年 01~当月 + 上年 01~当月 + 上年 12月
- is_prior 标记该行是否来自上年场景, 后续 CASE 用它代替反复写上年场景表达式 */
+/* 单次扫表: 本年 01~当月 + 当年 LYA 场景 01~当月 + 上一年 LYA 场景 12月
+ ALTER BY 20261202 17:20 SHIQINGFENG.EX 同期改取 LYA 场景：当年 LYA 装上年数据，年初 12 月取上一年 LYA
+ IS_PRIOR 标记该行是否来自同期（LYA）场景, 后续 CASE 用它代替反复写场景表达式 */
 BASE AS (
  SELECT T.COD_SCENARIO, T.COD_PERIODO, T.D_BG, T.COD_AZIENDA, T.SRC_DETAIL,
     T.CUST_CODE, T.CUST_NAME, T.CUST_HEAD_CODE, T.CUST_HEAD_NAME,
@@ -30,8 +32,12 @@ BASE AS (
     T.D_CHANNEL_BU, T.D_CC_CUSTGRP, T.COD_VALUTA,
     T.REV_AMT,
     T.DATEUPD, T.USERUPD,
+    /* ALTER BY 20261202 17:20 SHIQINGFENG.EX 同期标记改为 LYA 场景（当年 + 上一年） */
     CASE
-      WHEN T.COD_SCENARIO = TO_CHAR(TO_NUMBER(SUBSTR(${$Scenario.code},1,4))-1) || SUBSTR(${$Scenario.code},5)
+      WHEN T.COD_SCENARIO IN (
+             SUBSTR(${$Scenario.code},1,4) || 'LYA'
+           , TO_CHAR(TO_NUMBER(SUBSTR(${$Scenario.code},1,4))-1) || 'LYA'
+           )
         THEN 'Y'
       ELSE 'N'
     END AS IS_PRIOR
@@ -42,10 +48,12 @@ BASE AS (
           (T.COD_SCENARIO = ${$Scenario.code}
            AND T.COD_PERIODO BETWEEN '01' AND ${$Period.code})
           OR
-          (T.COD_SCENARIO = TO_CHAR(TO_NUMBER(SUBSTR(${$Scenario.code},1,4))-1)
-           || SUBSTR(${$Scenario.code},5)
-           AND (T.COD_PERIODO BETWEEN '01' AND ${$Period.code}
-                 OR T.COD_PERIODO = '12'))
+          /* ALTER BY 20261202 17:20 SHIQINGFENG.EX 同期当月/累计取当年 LYA，年初 12 月取上一年 LYA */
+          (T.COD_SCENARIO = SUBSTR(${$Scenario.code},1,4) || 'LYA'
+           AND T.COD_PERIODO BETWEEN '01' AND ${$Period.code})
+          OR
+          (T.COD_SCENARIO = TO_CHAR(TO_NUMBER(SUBSTR(${$Scenario.code},1,4))-1) || 'LYA'
+           AND T.COD_PERIODO = '12')
         )
 )
 SELECT X.*
