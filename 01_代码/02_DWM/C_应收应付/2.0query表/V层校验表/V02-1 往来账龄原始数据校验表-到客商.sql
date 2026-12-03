@@ -2,33 +2,17 @@
  *                                  查询说明
  *-----------------------------------------------------------------------------
  * 最后更新时间：20261130 17:38
- * 本次修改：ALTER BY 20261130 17:38 SHIQINGFENG.EX 输出增加两侧数据装载时间：2.0取LOAD_DT、1.0取LOAD_DT。
- * 上次修改：ALTER BY 20261130 17:30 SHIQINGFENG.EX 输出增加客商名称：2.0取主户名称、1.0取NAME1。
+ * 本次修改：ALTER BY 20261130 16:10 SHIQINGFENG.EX 新增
+ * 上次修改：
  *
  * 查询名称  ：往来账龄原始数据校验表V02-1-到客商
  * 源表      ：TGK_FIMA_HISENSE.DWD_FI_MR_ARAP_SUM_MI、dw.DWFI_TF_ARAP_AGING@FMSLK、
  *             TGK_FIMA_HISENSE.AW_RUL_REVAAZ_000001，详见正文。
  *
  * 修改历史：
- *   ALTER BY 20261130 17:38 SHIQINGFENG.EX 输出增加两侧数据装载时间：2.0取LOAD_DT、1.0取LOAD_DT。
- *   ALTER BY 20261130 17:30 SHIQINGFENG.EX 输出增加客商名称：2.0取主户名称、1.0取NAME1。
- *   ALTER BY 20261130 17:25 SHIQINGFENG.EX 输出列改为按侧分组：2.0合计+九段、1.0合计+九段、差异合计+九段。
- *   ALTER BY 20261130 17:10 SHIQINGFENG.EX 2.0侧客商改取主户编码，与1.0 OBJECT口径对齐，解决分户拆开导致的主户金额缺失。
- *   ALTER BY 20261130 17:00 SHIQINGFENG.EX 公司限制增加抽数范围：仅比AW_RUL_DWMCRS_000001中ARP_FLAG=Y且在有效期内的公司。
- *   ALTER BY 20261130 16:55 SHIQINGFENG.EX 增加账龄合计校验，输出放在九段账龄之前。
- *   ALTER BY 20261130 16:50 SHIQINGFENG.EX 恢复单条可执行查询，参数直接内联到过滤条件，去掉参数CTE包装。
- *   ALTER BY 20261130 16:45 SHIQINGFENG.EX 恢复为两段查询（2.0测试库、1.0生产库分别执行），参数内联不再包装。
- *   ALTER BY 20261130 16:35 SHIQINGFENG.EX 改为单条参数化查询：2.0取Oracle镜像表，1.0取SAP账龄表，按场景期间公司比对到客商。
- *   ALTER BY 20261130 16:20 SHIQINGFENG.EX 1.0侧S700原始公司编码按映射表转标准编码后再比对。
- *   ALTER BY 20261130 16:10 SHIQINGFENG.EX 2.0侧限定ZZT003同源，科目余额行按科目号兜底客商。
+ *   ALTER BY 20261130 16:10 SHIQINGFENG.EX 新增
  *******************************************************************************/
-/* ALTER BY 20261130 17:38 SHIQINGFENG.EX 输出增加两侧数据装载时间LOAD_DT，用于识别跑批时点差 */
-/* ALTER BY 20261130 17:30 SHIQINGFENG.EX 输出增加客商名称，放在客商编码之后 */
-/* ALTER BY 20261130 17:25 SHIQINGFENG.EX 输出列按侧分组，合计放在每侧九段之前 */
-/* ALTER BY 20261130 17:10 SHIQINGFENG.EX 2.0客商取主户CUST_HEAD_CODE，与1.0 OBJECT的客户编码口径一致 */
-/* ALTER BY 20261130 17:00 SHIQINGFENG.EX 2.0/1.0两侧公司均限制在AW_RUL_DWMCRS_000001抽数范围内 */
-/* ALTER BY 20261130 16:55 SHIQINGFENG.EX 增加账龄合计（BCY_0_AMT/DMBTR0），输出放在九段之前 */
-/* ALTER BY 20261130 16:50 SHIQINGFENG.EX 单条可执行：2.0侧读Oracle镜像表，参数直接内联 */
+
 WITH
 /* 2.0侧：取ZZT003同源账龄，按公司+客商+原始科目聚合九段本位币 */
 T20C AS (
@@ -39,7 +23,6 @@ T20C AS (
                   , A.ACCT_SRC_CODE)                                     AS CUST_CODE
          , MAX(NVL(NULLIF(TRIM(A.CUST_HEAD_NAME), ''), A.CUST_NAME))    AS CUST_NAME
          , A.ACCT_SRC_CODE                                             AS ACCT_CODE
-         /* ALTER BY 20261130 17:38 SHIQINGFENG.EX 增加2.0侧数据装载时间 */
          , MAX(A.LOAD_DT)                                             AS LOAD_DT
          , SUM(NVL(A.BCY_0_AMT, 0))                                    AS TOTAL_AMT
          , SUM(NVL(A.BCY_1_AMT, 0))                                    AS SEG1_AMT
@@ -76,7 +59,6 @@ T10C AS (
          , COALESCE(NULLIF(LTRIM(F.OBJECT, '0'), ''), TRIM(F.HKONT))     AS CUST_CODE
          , MAX(TRIM(F.NAME1))                                            AS CUST_NAME
          , TRIM(F.HKONT)                                                 AS ACCT_CODE
-         /* ALTER BY 20261130 17:38 SHIQINGFENG.EX 增加1.0侧数据装载时间 */
          , MAX(F.LOAD_DT)                                               AS LOAD_DT
          , SUM(NVL(TO_NUMBER(TRIM(F.DMBTR0)), 0))                        AS TOTAL_AMT
          , SUM(NVL(TO_NUMBER(TRIM(F.DMBTR1)), 0))                        AS SEG1_AMT
@@ -127,8 +109,7 @@ SELECT NVL(T20C.COMPANY_CODE, T10C.COMPANY_CODE)                      AS COMPANY
      , NVL(T20C.CUST_CODE, T10C.CUST_CODE)                            AS CUST_CODE      /* 客商编码 */
      , NVL(T20C.CUST_NAME, T10C.CUST_NAME)                            AS CUST_NAME      /* 客商名称 */
      
-       /* 2.0账龄：数据装载时间 + 合计 + 九段
-          ALTER BY 20261130 17:38 SHIQINGFENG.EX 增加两侧数据装载时间 */
+       /* 2.0账龄：数据装载时间 + 合计 + 九段 */
      , TO_CHAR(T20C.LOAD_DT, 'YYYY-MM-DD HH24:MI:SS')                AS LOAD_DT_20     /* 2.0更新时间 */
      , ROUND(NVL(T20C.TOTAL_AMT, 0), 2)                               AS TOTAL_20       /* 2.0合计 */
      , ROUND(NVL(T20C.SEG1_AMT, 0), 2)                                AS SEG1_20        /* 1个月以内 */
@@ -140,8 +121,7 @@ SELECT NVL(T20C.COMPANY_CODE, T10C.COMPANY_CODE)                      AS COMPANY
      , ROUND(NVL(T20C.SEG7_AMT, 0), 2)                                AS SEG7_20        /* 3-4年 */
      , ROUND(NVL(T20C.SEG8_AMT, 0), 2)                                AS SEG8_20        /* 4-5年 */
      , ROUND(NVL(T20C.SEG9_AMT, 0), 2)                                AS SEG9_20        /* 5年以上 */
-       /* 1.0账龄：数据装载时间 + 合计 + 九段
-          ALTER BY 20261130 17:38 SHIQINGFENG.EX 增加两侧数据装载时间 */
+       /* 1.0账龄：数据装载时间 + 合计 + 九段 */
      , TO_CHAR(T10C.LOAD_DT, 'YYYY-MM-DD HH24:MI:SS')                AS LOAD_DT_10     /* 1.0更新时间 */
      , ROUND(NVL(T10C.TOTAL_AMT, 0), 2)                               AS TOTAL_10       /* 1.0合计 */
      , ROUND(NVL(T10C.SEG1_AMT, 0), 2)                                AS SEG1_10        /* 1个月以内 */
