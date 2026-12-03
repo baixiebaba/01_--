@@ -888,7 +888,7 @@ BEGIN
 END;
 
 BEGIN
-  /* 特殊调账：6515、26% 公司出库退货汇总取反，分别挂到 C015 与 2600 的指定客商和利润中心 */
+  /* 特殊调账：6515、26% 公司出库退货汇总取反，分别挂到 C105 与 2600 的指定客商和利润中心 */
   /* ALTER BY 20261203 14:10 SHIQINGFENG.EX 新增 6515 与 26% 出库退货冲销调账行 */
   INSERT INTO AW_MR9_ARPM01_000001 (
       OID
@@ -1047,7 +1047,7 @@ BEGIN
        , SYSDATE AS DATEUPD
        , SESSION_USER AS USERUPD
     FROM (
-           /* 6515 汇总挂 C015/190906000；26% 汇总挂 2600/1000712/190023000。
+           /* 6515 汇总挂 C105/190906000；26% 汇总挂 2600/1000712/190023000。
               金额取汇总的相反数：账龄口径为 0-REV，故此处用 SUM(REV) 与之抵消 */
            SELECT CASE
                     WHEN TRIM(T.COD_AZIENDA) = '6515'
@@ -1061,7 +1061,7 @@ BEGIN
                                END AS SRC_DETAIL
                 , CASE
                     WHEN TRIM(T.COD_AZIENDA) = '6515'
-                      THEN 'C015'
+                      THEN 'C105'
                     ELSE '1000712'
                   END AS CUST_CODE
                 , CASE
@@ -1098,7 +1098,7 @@ BEGIN
                                   END
                    , CASE
                        WHEN TRIM(T.COD_AZIENDA) = '6515'
-                         THEN 'C015'
+                         THEN 'C105'
                        ELSE '1000712'
                      END
                    , CASE
