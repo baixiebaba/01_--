@@ -8,7 +8,7 @@ CREATE OR REPLACE PROCEDURE CPM_SP_M2M_ARP_TOV_M(
    *                              存储过程说明
    *-----------------------------------------------------------------------------
    * 最后更新时间：20261204 14:50
-   * 本次修改：ALTER BY 20261204 14:50 SHIQINGFENG.EX 收入取数切换：来源由REVM01改为合并收入成本表(REVM05)按事业部成本口径取数，仅取集团外；来源系统、对方公司、金额取整、基础行聚合及分类限制口径同步调整。
+   * 本次修改：ALTER BY 20261204 14:50 SHIQINGFENG.EX 收入取数切换：来源由REVM01改为合并收入成本表(REVM05)按事业部成本口径取数，仅取集团外；来源系统、对方公司、金额取整、基础行聚合、分类限制口径同步调整，合并收入表强制全表扫描避免逐户索引回表。
    * 上次修改：ALTER BY 20261130 17:17 SHIQINGFENG.EX 收入取数BSEG_FLJC改按月份限制：202611起纳入，此前月份排除。
    *
    * 过程名称  ：CPM_SP_M2M_ARP_TOV_M
@@ -17,7 +17,7 @@ CREATE OR REPLACE PROCEDURE CPM_SP_M2M_ARP_TOV_M(
    * 目标表    ：AW_MR9_ARPM03_000001
    *
    * 修改历史：
-   *   ALTER BY 20261204 14:50 SHIQINGFENG.EX 收入取数切换：来源由REVM01改为合并收入成本表(REVM05)按事业部成本口径取数，仅取集团外；来源系统、对方公司、金额取整、基础行聚合及分类限制口径同步调整。
+   *   ALTER BY 20261204 14:50 SHIQINGFENG.EX 收入取数切换：来源由REVM01改为合并收入成本表(REVM05)按事业部成本口径取数，仅取集团外；来源系统、对方公司、金额取整、基础行聚合、分类限制口径同步调整，合并收入表强制全表扫描避免逐户索引回表。
    *   ALTER BY 20261130 17:17 SHIQINGFENG.EX 收入取数BSEG_FLJC改按月份限制：202611起纳入，此前月份排除。
    *   ALTER BY 20261126 19:30 SHIQINGFENG.EX 新增
    *******************************************************************************/
@@ -757,14 +757,20 @@ BEGIN
       AND A.COD_BG NOT LIKE 'CXC%'
   ),
   /* 收入账套事业部：账套映射存在重复行，收入按公司+事业部去重后再关联，避免收入翻倍。 */
+  /* ALTER BY 20261204 14:50 SHIQINGFENG.EX 【性能】会话公司过滤改在此处，合并收入表只按场景期间访问一次，不再按公司逐户走索引。 */
   REVENUE_ATS AS (
     SELECT DISTINCT A.COD_AZIENDA
         , A.COD_BG
       FROM ATS_BG_MAP A
+    WHERE A.COD_AZIENDA IN (
+          SELECT ELEM FROM SESSION_AZIENDA_LIST WHERE SESSION_ID = V_SESSION_ID
+      )
   ),
   /* 合并收入汇总：单体收入、政策计提、政策兑现价差一并带出，供中国区补充口径使用。 */
   REVENUE_M05_AGG AS (
-    SELECT A.COD_SCENARIO
+    /* ALTER BY 20261204 14:50 SHIQINGFENG.EX 【性能】合并收入表强制全表扫描并走HASH连接：按会话公司逐户索引回表会反复读同一批块，实际执行十几分钟。 */
+    SELECT /*+ FULL(A) USE_HASH(A) */
+           A.COD_SCENARIO
         , A.COD_PERIODO
         , A.COD_AZIENDA
         , Q.COD_BG
@@ -804,9 +810,7 @@ BEGIN
        AND PS.COD_BG = ATS.COD_BG
     WHERE A.COD_SCENARIO = V_SCENARIO
       AND A.COD_PERIODO = V_PERIODO
-      AND A.COD_AZIENDA IN (
-          SELECT ELEM FROM SESSION_AZIENDA_LIST WHERE SESSION_ID = V_SESSION_ID
-      )
+      /* ALTER BY 20261204 14:50 SHIQINGFENG.EX 【性能】会话公司过滤上移到REVENUE_ATS，此处不再带公司谓词，合并收入表只按场景期间访问一次。 */
       AND A.COD_CONTO <> 'SEGP000'
       /* ALTER BY 20261204 14:50 SHIQINGFENG.EX 【放宽限制】取消分类黑白名单、调整类型排除与BSEG_FLJC按月限制，取数口径与M021一致。 */
       /* 事业部层级还要校验公司属于利润中心所属公司群。 */
