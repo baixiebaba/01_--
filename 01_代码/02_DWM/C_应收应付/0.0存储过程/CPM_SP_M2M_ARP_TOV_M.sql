@@ -7,16 +7,17 @@ CREATE OR REPLACE PROCEDURE CPM_SP_M2M_ARP_TOV_M(
   /*******************************************************************************
    *                              存储过程说明
    *-----------------------------------------------------------------------------
-   * 最后更新时间：20261130 17:20
-   * 本次修改：ALTER BY 20261130 17:17 SHIQINGFENG.EX 收入取数BSEG_FLJC改按月份限制：202611起纳入，此前月份排除。
-   * 上次修改：ALTER BY 20261126 19:30 SHIQINGFENG.EX 新增
+   * 最后更新时间：20261204 14:50
+   * 本次修改：ALTER BY 20261204 14:50 SHIQINGFENG.EX 收入取数切换：来源由REVM01改为合并收入成本表(REVM05)按事业部成本口径取数，仅取集团外；来源系统、对方公司、金额取整、基础行聚合及分类限制口径同步调整。
+   * 上次修改：ALTER BY 20261130 17:17 SHIQINGFENG.EX 收入取数BSEG_FLJC改按月份限制：202611起纳入，此前月份排除。
    *
    * 过程名称  ：CPM_SP_M2M_ARP_TOV_M
    * 功能描述  ：装载应收周转计算汇总表
-   * 源表      ：AW_MR9_ARPM02_000001、DWD_FI_MR_AR_IMOCC_MI、AW_MR9_REVM01_000001、AW_MR8_CPRS01_000001、DATI_SALDI_LORDI、AW_RUL_ARPPRC_000001、AW_RUL_ARPCUS_000001、AW_RUL_CP2SAP_000001、DIM_RULE_FI_MR_AR_NF_MAPPING、DIM_RULE_FI_MR_AR_BUSRANGE_MAPPING、DIM_RULE_FI_MR_AR_COUNTRY_BUSRANGE_MAPPING、DIM_RULE_FI_MR_AR_BUSDEPT_MAPPING、DIM_RULE_FI_MR_BMU_TO_PROFITCENTER、DWD_FI_MR_SAP_KNA1_DD、DIM_CUSTOMER_BASE_INFO_DD
+   * 源表      ：AW_MR9_ARPM02_000001、DWD_FI_MR_AR_IMOCC_MI、AW_MR9_REVM05_000001、V_REF_CATEGORIA、AW_MR8_CPRS01_000001、DATI_SALDI_LORDI、AW_RUL_ARPPRC_000001、AW_RUL_ARPCUS_000001、AW_RUL_CP2SAP_000001、AW_RUL_COSMAP_000001、AW_RUL_PCRMAP_000001、AW_RUL_ATSMAP_000001、DIM_RULE_FI_MR_AR_NF_MAPPING、DIM_RULE_FI_MR_AR_BUSRANGE_MAPPING、DIM_RULE_FI_MR_AR_COUNTRY_BUSRANGE_MAPPING、DIM_RULE_FI_MR_AR_BUSDEPT_MAPPING、DIM_RULE_FI_MR_BMU_TO_PROFITCENTER、DWD_FI_MR_SAP_KNA1_DD、DIM_CUSTOMER_BASE_INFO_DD
    * 目标表    ：AW_MR9_ARPM03_000001
    *
    * 修改历史：
+   *   ALTER BY 20261204 14:50 SHIQINGFENG.EX 收入取数切换：来源由REVM01改为合并收入成本表(REVM05)按事业部成本口径取数，仅取集团外；来源系统、对方公司、金额取整、基础行聚合及分类限制口径同步调整。
    *   ALTER BY 20261130 17:17 SHIQINGFENG.EX 收入取数BSEG_FLJC改按月份限制：202611起纳入，此前月份排除。
    *   ALTER BY 20261126 19:30 SHIQINGFENG.EX 新增
    *******************************************************************************/
@@ -703,17 +704,218 @@ BEGIN
     GROUP BY TRIM(S.ELEM)
             , NULLIF(LTRIM(TRIM(A.CUST_BRANCH_CODE), '0'), '')
   ),
+  /* ALTER BY 20261204 14:50 SHIQINGFENG.EX 【来源切换】收入来源改为合并收入成本表，按事业部成本口径取合并收入。 */
+  /* 收入成本口径：事业部决定合并收入取哪个字段、可纳入哪些业务分类。 */
+  REVENUE_COS_MAP AS (
+    SELECT C.COD_BG
+        , MAX(SUBSTR(TRIM(C.COSTING_RULE), 1, 2)) AS COSTING_RULE_CODE
+        , MAX(C.M2S_CAT_RANGE) AS M2S_CAT_RANGE
+      FROM TGK_FIMA_HISENSE.AW_RUL_COSMAP_000001 C
+    WHERE C.AR_TOV_FLAG = 'Y'
+      AND C.VALID_FR <= V_YEARMONTH
+      AND NVL(C.VALID_TO, '999999') >= V_YEARMONTH
+      AND (
+            P_BG = 'ALL'
+        OR INSTR(',' || P_BG || ',', ',' || C.COD_BG || ',') > 0
+      )
+    GROUP BY C.COD_BG
+  ),
+  /* 收入分类范围：把事业部口径的分类集展开到末级业务分类。 */
+  REVENUE_CAT_RANGE AS (
+    SELECT Q.COD_BG
+        , V.ELEM AS COD_CATEGORIA
+      FROM REVENUE_COS_MAP Q
+      JOIN TGK_FIMA_HISENSE.V_REF_CATEGORIA V
+        ON INSTR(',' || Q.M2S_CAT_RANGE || ',', ',' || TRIM(V.NODE) || ',') > 0
+    GROUP BY Q.COD_BG
+        , V.ELEM
+  ),
+  /* 利润中心公司群：事业部层级的公司还必须落在利润中心所属公司群内。 */
+  REVENUE_PCR_SCOPE AS (
+    SELECT LTRIM(TRIM(P.COD_DEST2), '0') AS COD_DEST2
+        , P.COD_BG
+        , MAX(P.COMPANY_SCOPE) AS COMPANY_SCOPE
+      FROM TGK_FIMA_HISENSE.AW_RUL_PCRMAP_000001 P
+    WHERE P.VALID_FR <= V_YEARMONTH
+      AND NVL(P.VALID_TO, '999999') >= V_YEARMONTH
+      AND P.COD_BG IN (
+          SELECT COD_BG FROM REVENUE_COS_MAP
+      )
+    GROUP BY LTRIM(TRIM(P.COD_DEST2), '0')
+        , P.COD_BG
+  ),
+  /* 账套事业部全集：抵消判定与公司群校验不受本次事业部范围限制。 */
+  ATS_ALL_BG AS (
+    SELECT A.COD_AZIENDA
+        , A.COD_BG
+      FROM TGK_FIMA_HISENSE.AW_RUL_ATSMAP_000001 A
+    WHERE A.VALID_FR <= V_YEARMONTH
+      AND NVL(A.VALID_TO, '999999') >= V_YEARMONTH
+      AND A.COD_BG IN (
+          SELECT COD_BG FROM TOV_BG_SCOPE
+      )
+      AND A.COD_BG NOT LIKE 'CXC%'
+  ),
+  /* 收入账套事业部：账套映射存在重复行，收入按公司+事业部去重后再关联，避免收入翻倍。 */
+  REVENUE_ATS AS (
+    SELECT DISTINCT A.COD_AZIENDA
+        , A.COD_BG
+      FROM ATS_BG_MAP A
+  ),
+  /* 合并收入汇总：单体收入、政策计提、政策兑现价差一并带出，供中国区补充口径使用。 */
+  REVENUE_M05_AGG AS (
+    SELECT A.COD_SCENARIO
+        , A.COD_PERIODO
+        , A.COD_AZIENDA
+        , Q.COD_BG
+        , A.CUST_CODE
+        , A.CUST_NAME
+        /* ALTER BY 20261204 14:50 SHIQINGFENG.EX 【对方公司】改取COD_AZI_CTP_ORG，原COD_AZI_CTP大部分为空。 */
+        , A.COD_AZI_CTP_ORG AS COD_AZI_CTP
+        , A.D_CHANNEL
+        , A.D_CHANNEL_BU
+        , A.COD_DEST2
+        , A.COD_DEST3
+        , A.D_SALE_DEPT
+        , A.MATERIAL_GROUP_CODE
+        , A.D_OPER_TYPE
+        , A.D_ADJ_TYPE
+        , 0 - SUM(CASE Q.COSTING_RULE_CODE
+                      WHEN 'C1' THEN NVL(A.MANG_REV, 0)
+                      WHEN 'C2' THEN NVL(A.FAC_MANG_REV, 0)
+                      WHEN 'C3' THEN NVL(A.IM_MANG_REV, 0)
+                      WHEN 'C4' THEN NVL(A.CN_MANG_REV, 0)
+                      WHEN 'C5' THEN NVL(A.ASSESS_MANG_REV, 0)
+                      ELSE 0
+                  END) AS MANG_REV_AMT
+        , 0 - SUM(NVL(A.ORG_REV, 0)) AS ORG_REV_AMT
+        , SUM(NVL(A.POLICY_AMT, 0)) AS POLICY_AMT
+        , 0 - SUM(NVL(A.POLICY_CASH_PD, 0)) AS POLICY_CASH_PD
+      FROM TGK_FIMA_HISENSE.AW_MR9_REVM05_000001 A
+      JOIN REVENUE_ATS ATS
+        ON ATS.COD_AZIENDA = TRIM(A.COD_AZIENDA)
+      JOIN REVENUE_COS_MAP Q
+        ON Q.COD_BG = ATS.COD_BG
+      JOIN REVENUE_CAT_RANGE CT
+        ON CT.COD_BG = ATS.COD_BG
+       AND CT.COD_CATEGORIA = TRIM(A.COD_CATEGORIA)
+      JOIN REVENUE_PCR_SCOPE PS
+        ON PS.COD_DEST2 = LTRIM(TRIM(A.COD_DEST2), '0')
+       AND PS.COD_BG = ATS.COD_BG
+    WHERE A.COD_SCENARIO = V_SCENARIO
+      AND A.COD_PERIODO = V_PERIODO
+      AND A.COD_AZIENDA IN (
+          SELECT ELEM FROM SESSION_AZIENDA_LIST WHERE SESSION_ID = V_SESSION_ID
+      )
+      AND A.COD_CONTO <> 'SEGP000'
+      /* ALTER BY 20261204 14:50 SHIQINGFENG.EX 【放宽限制】取消分类黑白名单、调整类型排除与BSEG_FLJC按月限制，取数口径与M021一致。 */
+      /* 事业部层级还要校验公司属于利润中心所属公司群。 */
+      AND (
+            ATS.COD_BG LIKE '%BU%'
+        OR ATS.COD_BG LIKE '%CXC%'
+        OR PS.COMPANY_SCOPE IS NULL
+        OR EXISTS (
+              SELECT 1
+                FROM ATS_ALL_BG S
+               WHERE S.COD_AZIENDA = TRIM(A.COD_AZIENDA)
+                 AND S.COD_BG = PS.COMPANY_SCOPE
+           )
+      )
+      /* 抵消行：对手方在集团内但不在本事业部范围时，该行不计收入。 */
+      AND NOT (
+            A.COD_CATEGORIA = 'GA00_ELIM'
+        AND NVL(A.SRC_DETAIL, 'ZZZZ') <> 'ZTAB_IM_ZB'
+        AND A.COD_AZI_CTP_ORG IS NOT NULL
+        AND A.COD_AZI_CTP_ORG IN (
+              SELECT ELEM
+                FROM SESSION_V_REF_AZIENDA
+               WHERE SESSION_ID = V_SESSION_ID
+                 AND HIE = 'FIMA_10'
+            )
+        AND NOT EXISTS (
+              SELECT 1
+                FROM ATS_ALL_BG S
+               WHERE S.COD_AZIENDA = A.COD_AZI_CTP_ORG
+                 AND S.COD_BG = ATS.COD_BG
+           )
+      )
+    GROUP BY A.COD_SCENARIO
+        , A.COD_PERIODO
+        , A.COD_AZIENDA
+        , Q.COD_BG
+        , A.CUST_CODE
+        , A.CUST_NAME
+        /* ALTER BY 20261204 14:50 SHIQINGFENG.EX 【对方公司】改取COD_AZI_CTP_ORG。 */
+        , A.COD_AZI_CTP_ORG
+        , A.D_CHANNEL
+        , A.D_CHANNEL_BU
+        , A.COD_DEST2
+        , A.COD_DEST3
+        , A.D_SALE_DEPT
+        , A.MATERIAL_GROUP_CODE
+        , A.D_OPER_TYPE
+        , A.D_ADJ_TYPE
+  ),
+  /* 合并收入：非中国区剔除三个特殊业务分类；中国区不剔除，并按单体收入口径追加一笔补充收入。 */
+  REVENUE_M05 AS (
+    SELECT A.COD_SCENARIO
+        , A.COD_PERIODO
+        , A.COD_AZIENDA
+        , A.COD_BG
+        , A.CUST_CODE
+        , A.CUST_NAME
+        , A.COD_AZI_CTP
+        , A.D_CHANNEL
+        , A.D_CHANNEL_BU
+        , A.COD_DEST2
+        , A.COD_DEST3
+        , A.D_SALE_DEPT
+        , A.MATERIAL_GROUP_CODE
+        , 'REVM05-合并收入M05' AS SRC_DETAIL
+        , A.MANG_REV_AMT AS REV_AMT
+      FROM REVENUE_M05_AGG A
+    WHERE A.COD_BG = 'BG012_BU'
+       OR NVL(A.D_OPER_TYPE, 'ZZZZ') NOT IN ('OPTY025', 'OPTY041', 'OPTY021')
+    UNION ALL
+    /* 中国区补充：OPTY025取单体收入净额；OPTY021取单体收入净额扣政策计提与政策兑现价差，并剔除调整类型REV_01_211。 */
+    SELECT A.COD_SCENARIO
+        , A.COD_PERIODO
+        , A.COD_AZIENDA
+        , A.COD_BG
+        , A.CUST_CODE
+        , A.CUST_NAME
+        , A.COD_AZI_CTP
+        , A.D_CHANNEL
+        , A.D_CHANNEL_BU
+        , A.COD_DEST2
+        , A.COD_DEST3
+        , A.D_SALE_DEPT
+        , A.MATERIAL_GROUP_CODE
+        /* ALTER BY 20261204 14:50 SHIQINGFENG.EX 【来源切换】中国区补充行来源标识并入合并收入M05，不再单列。 */
+        , 'REVM05-合并收入M05' AS SRC_DETAIL
+        , CASE A.D_OPER_TYPE
+              WHEN 'OPTY025' THEN A.ORG_REV_AMT
+              ELSE A.ORG_REV_AMT - A.POLICY_AMT - A.POLICY_CASH_PD
+          END AS REV_AMT
+      FROM REVENUE_M05_AGG A
+    WHERE A.COD_BG = 'BG012_BU'
+      AND A.D_OPER_TYPE IN ('OPTY025', 'OPTY021')
+      AND (A.D_OPER_TYPE <> 'OPTY021' OR NVL(A.D_ADJ_TYPE, 'ZZZZ') <> 'REV_01_211')
+  ),
+  /* ALTER BY 20261204 14:50 SHIQINGFENG.EX 【聚合】收入基础行改为关联主户/渠道层级/国家后聚合，客商名称与系统号取MAX，压缩明细行再进映射链。 */
   /* 收入明细基础行：补齐渠道分类层级、客商国家与公司架构范围，供四字段映射使用。 */
   REVENUE_SRC AS (
     SELECT T.COD_SCENARIO
         , T.COD_PERIODO
         , T.COD_AZIENDA
+        , T.COD_BG
         , 'S600100' AS COD_CONTO
         , NVL(CM.CUST_HEAD_CODE, T.CUST_CODE) AS CUST_CODE
-        , NVL(CM.CUST_HEAD_NAME, T.CUST_NAME) AS CUST_NAME
+        , MAX(NVL(CM.CUST_HEAD_NAME, T.CUST_NAME)) AS CUST_NAME
         , NVL(CM.CUST_HEAD_CODE, T.CUST_CODE) AS CUST_HEAD_CODE
-        , NVL(CM.CUST_HEAD_NAME, T.CUST_NAME) AS CUST_HEAD_NAME
-        , T.SRC_SYSTEM
+        , MAX(NVL(CM.CUST_HEAD_NAME, T.CUST_NAME)) AS CUST_HEAD_NAME
+        /* ALTER BY 20261204 14:50 SHIQINGFENG.EX 【来源系统】合并收入成本表无来源系统字段，改为按公司主数据AZIENDA.CITTA_LEGALE取系统号。 */
+        , MAX('S' || NULLIF(TRIM(AZC.CITTA_LEGALE), '')) AS SRC_SYSTEM
         , T.COD_AZI_CTP
         , T.D_CHANNEL
         , T.D_CHANNEL_BU
@@ -722,12 +924,15 @@ BEGIN
         , T.COD_DEST3 AS SRC_COD_DEST3
         , T.D_SALE_DEPT AS SRC_D_SALE_DEPT
         , T.SRC_DETAIL
-        , 0-T.GL_ORG_REV AS GL_ORG_REV
+        , SUM(T.REV_AMT) AS GL_ORG_REV
         , CL.CHANNEL_L1_CODE
         , CL.CHANNEL_L2_CODE
         , MC.COUNTRY_CODE AS COUNTRY_CODE
         , CS.COMPANY_SCOPE
-      FROM AW_MR9_REVM01_000001 T
+      FROM REVENUE_M05 T
+      /* ALTER BY 20261204 14:50 SHIQINGFENG.EX 【来源系统】关联公司主数据取系统号，供业务管理单元映射使用。 */
+      LEFT JOIN TGK_FIMA_HISENSE.AZIENDA AZC
+        ON AZC.COD_AZIENDA = TRIM(T.COD_AZIENDA)
       /* 按公司+收入客户编码（分户）匹配主分户映射，后续客商匹配统一使用映射后的主户编码。 */
       LEFT JOIN CUST_BRANCH_MAP CM
         ON CM.COD_AZIENDA = TRIM(T.COD_AZIENDA)
@@ -748,10 +953,23 @@ BEGIN
       AND T.COD_AZIENDA IN (
           SELECT ELEM FROM SESSION_AZIENDA_LIST WHERE SESSION_ID = V_SESSION_ID
       )
-      /* ALTER BY 20261130 17:17 SHIQINGFENG.EX BSEG_FLJC按期间区分：202611起纳入收入，此前月份排除 */
-      AND (NVL(T.SRC_DETAIL, 'ZZZZ') <> 'BSEG_FLJC' OR V_YEARMONTH >= '202611')
-      AND T.COD_CATEGORIA NOT IN ('GA00_PA_IN', 'GA00_PA_OUT')
-      AND T.D_ADJ_TYPE NOT IN ('REV_01_210', 'REV_01_212')
+    GROUP BY T.COD_SCENARIO
+        , T.COD_PERIODO
+        , T.COD_AZIENDA
+        , T.COD_BG
+        , NVL(CM.CUST_HEAD_CODE, T.CUST_CODE)
+        , T.COD_AZI_CTP
+        , T.D_CHANNEL
+        , T.D_CHANNEL_BU
+        , T.COD_DEST2
+        , T.MATERIAL_GROUP_CODE
+        , T.COD_DEST3
+        , T.D_SALE_DEPT
+        , T.SRC_DETAIL
+        , CL.CHANNEL_L1_CODE
+        , CL.CHANNEL_L2_CODE
+        , MC.COUNTRY_CODE
+        , CS.COMPANY_SCOPE
   ),
   /* 渠道分组映射：批次1→2→3→4顺序回退，全部未命中保留原兜底值。 */
   REVENUE_NF AS (
@@ -791,11 +1009,13 @@ BEGIN
       AND P6.MATERIAL_GROUP_CODE = TRIM(N.MATERIAL_GROUP_CODE)
     WHERE NVL(NVL(P1.PROFITCENTER_CODE, R1.COD_DEST2), NVL(R2.COD_DEST2, NVL(P6.PROFITCENTER_CODE, NVL(N.SRC_COD_DEST2, 'ZZZZ')))) <> 'ZZZZ'
   ),
+  /* ALTER BY 20261204 14:50 SHIQINGFENG.EX 【事业部】收入计算带出事业部，后续按事业部匹配周转。 */
   /* REVENUE_CALC：计算原始收入净额，不在此阶段复制类别。 */
   REVENUE_CALC AS (
     SELECT R.COD_SCENARIO
         , R.COD_PERIODO
         , R.COD_AZIENDA
+        , R.COD_BG
         , R.COD_CONTO
         , 'ZAMOUNT' AS COD_CATEGORIA
         , CASE
@@ -832,7 +1052,8 @@ BEGIN
         , NVL(CC.CRG_CUST_GROUP_CODE, 'ZZZZ') AS D_CC_CUSTGRP
         , 'CNY' AS COD_VALUTA
         , 0 AS AR_AMT
-        , ROUND(R.GL_ORG_REV,2) AS REV_AMT
+        /* ALTER BY 20261204 14:50 SHIQINGFENG.EX 【取整】取消逐行四舍五入，保留全精度，避免与收入校验表产生分位尾差。 */
+        , R.GL_ORG_REV AS REV_AMT
         , 0 AS F1_ODUE_AMT
         , 0 AS F2_EPAY_AMT
         , 0 AS F3_ECR_AMT
@@ -842,7 +1063,8 @@ BEGIN
         , 0 AS F7_GSUB_AMT
         , 0 AS F8_ADJ_AMT
         
-        , 'REVM01-收入模块M01' AS SRC_DETAIL
+        /* ALTER BY 20261204 14:50 SHIQINGFENG.EX 【来源切换】收入来源改为合并收入成本表，来源标识同步改名。 */
+        , 'M021-收入模块合并收入' AS SRC_DETAIL
       FROM REVENUE_PROFIT R
       LEFT JOIN TGK_FIMA_HISENSE.AZIENDA AZ
         ON AZ.COD_AZIENDA = R.COD_AZIENDA
@@ -979,11 +1201,13 @@ BEGIN
                                       END
     )
   ),
+  /* ALTER BY 20261204 14:50 SHIQINGFENG.EX 【事业部】周转收入匹配键增加事业部，收入按事业部匹配。 */
   /* 周转收入匹配键集合：收入仅匹配集团外周转，避免将集团外收入回填到集团内或子公司周转行。 */
   TURNOVER_REVENUE_KEY AS (
     SELECT DISTINCT T.COD_SCENARIO
         , T.COD_PERIODO
         , T.COD_AZIENDA
+        , T.D_BG
         , T.CUST_CODE
         , T.COD_DEST2
         , T.COD_CATEGORIA
@@ -993,11 +1217,12 @@ BEGIN
       AND T.COD_DEST2 <> 'ZZZZ'
       AND T.COD_CATEGORIA IN ('ZAMOUNT', 'ZAMOUNT_L2')
   ),
-  /* 匹配收入：按公司、客商、利润中心和周转类别汇总后写入对应周转记录。 */
+  /* 匹配收入：按公司、客商、利润中心、事业部和周转类别汇总后写入对应周转记录。 */
   REVENUE_MATCH_KEY AS (
     SELECT R.COD_SCENARIO
         , R.COD_PERIODO
         , R.COD_AZIENDA
+        , R.COD_BG
         , R.CUST_CODE
         , R.COD_DEST2
         , R.REV_COD_CATEGORIA AS COD_CATEGORIA
@@ -1007,12 +1232,14 @@ BEGIN
         ON K.COD_SCENARIO = R.COD_SCENARIO
       AND K.COD_PERIODO = R.COD_PERIODO
       AND K.COD_AZIENDA = R.COD_AZIENDA
+      AND K.D_BG = R.COD_BG
       AND K.CUST_CODE = R.CUST_CODE
       AND K.COD_DEST2 = R.COD_DEST2
       AND K.COD_CATEGORIA = R.REV_COD_CATEGORIA
     GROUP BY R.COD_SCENARIO
             , R.COD_PERIODO
             , R.COD_AZIENDA
+            , R.COD_BG
             , R.CUST_CODE
             , R.COD_DEST2
             , R.REV_COD_CATEGORIA
@@ -1070,6 +1297,8 @@ BEGIN
         ON R.COD_SCENARIO = T.COD_SCENARIO
       AND R.COD_PERIODO = T.COD_PERIODO
       AND R.COD_AZIENDA = T.COD_AZIENDA
+      /* ALTER BY 20261204 14:50 SHIQINGFENG.EX 【事业部】收入与周转同事业部才回填。 */
+      AND R.COD_BG = T.D_BG
       AND R.CUST_CODE = T.CUST_CODE
       AND R.COD_DEST2 = T.COD_DEST2
       AND R.COD_CATEGORIA = T.COD_CATEGORIA
@@ -1099,7 +1328,8 @@ BEGIN
         , R.D_CHANNEL_BU
         , R.D_CC_CUSTGRP
         , R.COD_VALUTA
-        , NULL AS D_BG
+        /* ALTER BY 20261204 14:50 SHIQINGFENG.EX 【事业部】未匹配收入按收入自身事业部落表。 */
+        , R.COD_BG AS D_BG
         , R.AR_AMT
         , R.REV_AMT
         , R.F1_ODUE_AMT
@@ -1119,6 +1349,7 @@ BEGIN
             WHERE K.COD_SCENARIO = R.COD_SCENARIO
               AND K.COD_PERIODO = R.COD_PERIODO
               AND K.COD_AZIENDA = R.COD_AZIENDA
+              AND K.D_BG = R.COD_BG
               AND K.CUST_CODE = R.CUST_CODE
               AND K.COD_DEST2 = R.COD_DEST2
               AND K.COD_CATEGORIA = R.REV_COD_CATEGORIA
