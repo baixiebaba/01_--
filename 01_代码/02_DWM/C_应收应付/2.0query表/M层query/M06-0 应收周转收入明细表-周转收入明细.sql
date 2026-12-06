@@ -1,14 +1,15 @@
 /*******************************************************************************
  *                                  查询说明
  *-----------------------------------------------------------------------------
- * 最后更新时间：20261202 17:20
- * 本次修改：ALTER BY 20261202 17:20 SHIQINGFENG.EX 同期数据改取 LYA 场景：当年 LYA 取同期当月与累计，上一年 LYA 取年初 12 月。
- * 上次修改：ALTER BY 20261120 18:38 SHIQINGFENG.EX 新增销售部门层级七/六/五级分类字段，渠道层级分类字段改名前缀。
+ * 最后更新时间：20261204 17:09
+ * 本次修改：ALTER BY 20261204 17:09 SHIQINGFENG.EX 输出增加排序：事业部、公司、客商、利润中心。
+ * 上次修改：ALTER BY 20261202 17:20 SHIQINGFENG.EX 同期数据改取 LYA 场景：当年 LYA 取同期当月与累计，上一年 LYA 取年初 12 月。
  *
  * 查询名称  ：应收周转收入明细表-周转收入明细
  * 源表      ：AW_MR9_ARPM03_000001、TGK_FIMA_HISENSE.V_ED_D_CHANNEL_FLAT、TGK_FIMA_HISENSE.ED_D_SALE_DEPT_GERARCHIA_FLAT、TGK_FIMA_HISENSE.DEST3_GERARCHIA_FLAT 等，详见正文。
  *
  * 修改历史：
+ *   ALTER BY 20261204 17:09 SHIQINGFENG.EX 输出增加排序：事业部、公司、客商、利润中心。
  *   ALTER BY 20261202 17:20 SHIQINGFENG.EX 同期数据改取 LYA 场景：当年 LYA 取同期当月与累计，上一年 LYA 取年初 12 月。
  *   ALTER BY 20261120 18:38 SHIQINGFENG.EX 新增销售部门层级七/六/五级分类字段，渠道层级分类字段改名前缀。
  *   ALTER BY 20261110 19:32 SHIQINGFENG.EX 输出新增数据分类字段SRC_DETAIL，标识收入数据来源。
@@ -68,7 +69,7 @@ SELECT
  /* 公司 / 客户 */
      , B.COD_AZIENDA                                                             /* 公司 */
      , CASE WHEN B.SRC_DETAIL = 'ARPM02-账龄表' AND NVL(B.REV_AMT,0) <> 0 
-              THEN 'REVM01-收入模块M01'
+              THEN 'M021-收入模块合并收入'
             ELSE B.SRC_DETAIL
        END AS SRC_DETAIL                                                         /* 数据分类 */
      , B.CUST_CODE                                                               /* 客商编码 */
@@ -174,7 +175,7 @@ SELECT
  GROUP BY
         B.COD_AZIENDA
         , CASE WHEN B.SRC_DETAIL = 'ARPM02-账龄表' AND NVL(REV_AMT,0) <> 0 
-                THEN 'REVM01-收入模块M01'
+                THEN 'M021-收入模块合并收入'
                ELSE B.SRC_DETAIL
           END
         , B.D_BG, B.CUST_CODE, B.CUST_HEAD_CODE, B.CUST_BRANCH_CODE
@@ -191,4 +192,8 @@ SELECT
        OR NVL(X.LY_REV_AMT, 0) <> 0
        OR NVL(X.YTD_REV_AMT, 0) <> 0
        OR NVL(X.YTD_LY_REV_AMT, 0) <> 0
-
+ /* ALTER BY 20261204 17:09 SHIQINGFENG.EX 输出按事业部、公司、客商、利润中心排序。 */
+ ORDER BY X.D_BG
+        , X.COD_AZIENDA
+        , X.CUST_CODE
+        , X.COD_DEST2

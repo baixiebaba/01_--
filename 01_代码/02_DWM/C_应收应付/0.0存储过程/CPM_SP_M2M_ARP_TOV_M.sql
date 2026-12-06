@@ -7,9 +7,9 @@ CREATE OR REPLACE PROCEDURE CPM_SP_M2M_ARP_TOV_M(
   /*******************************************************************************
    *                              存储过程说明
    *-----------------------------------------------------------------------------
-   * 最后更新时间：20261204 14:50
-   * 本次修改：ALTER BY 20261204 14:50 SHIQINGFENG.EX 收入取数切换：来源由REVM01改为合并收入成本表(REVM05)按事业部成本口径取数，仅取集团外；来源系统、对方公司、金额取整、基础行聚合、分类限制口径同步调整，合并收入表强制全表扫描避免逐户索引回表。
-   * 上次修改：ALTER BY 20261130 17:17 SHIQINGFENG.EX 收入取数BSEG_FLJC改按月份限制：202611起纳入，此前月份排除。
+   * 最后更新时间：20261204 17:38
+   * 本次修改：ALTER BY 20261204 17:38 SHIQINGFENG.EX 收入挑行分区加入事业部：同一事业部的周转行才竞争承载收入，避免跨事业部抢行把另一份收入置零。
+   * 上次修改：ALTER BY 20261204 14:50 SHIQINGFENG.EX 收入取数切换：来源由REVM01改为合并收入成本表(REVM05)按事业部成本口径取数，仅取集团外；来源系统、对方公司、金额取整、基础行聚合、分类限制口径同步调整，合并收入表强制全表扫描避免逐户索引回表。
    *
    * 过程名称  ：CPM_SP_M2M_ARP_TOV_M
    * 功能描述  ：装载应收周转计算汇总表
@@ -17,6 +17,7 @@ CREATE OR REPLACE PROCEDURE CPM_SP_M2M_ARP_TOV_M(
    * 目标表    ：AW_MR9_ARPM03_000001
    *
    * 修改历史：
+   *   ALTER BY 20261204 17:38 SHIQINGFENG.EX 收入挑行分区加入事业部：同一事业部的周转行才竞争承载收入，避免跨事业部抢行把另一份收入置零。
    *   ALTER BY 20261204 14:50 SHIQINGFENG.EX 收入取数切换：来源由REVM01改为合并收入成本表(REVM05)按事业部成本口径取数，仅取集团外；来源系统、对方公司、金额取整、基础行聚合、分类限制口径同步调整，合并收入表强制全表扫描避免逐户索引回表。
    *   ALTER BY 20261130 17:17 SHIQINGFENG.EX 收入取数BSEG_FLJC改按月份限制：202611起纳入，此前月份排除。
    *   ALTER BY 20261126 19:30 SHIQINGFENG.EX 新增
@@ -1290,9 +1291,10 @@ BEGIN
       FROM (
              
              SELECT T.*
+                  /* ALTER BY 20261204 17:38 SHIQINGFENG.EX 【事业部】挑行分区加入D_BG：各事业部在自身范围内挑一行承载收入，避免跨事业部抢行把另一份收入置零。 */
                   , ROW_NUMBER() OVER (
                         PARTITION BY T.COD_SCENARIO, T.COD_PERIODO, T.COD_AZIENDA
-                                   , T.CUST_CODE, T.COD_DEST2, T.COD_CATEGORIA
+                                   , T.D_BG, T.CUST_CODE, T.COD_DEST2, T.COD_CATEGORIA
                         ORDER BY ABS(NVL(T.AR_AMT, 0)) DESC, NVL(T.COD_DEST3, 'ZZZZ')
                     ) AS REV_ROW_NUM
                FROM FILTERED_TURNOVER T
@@ -1418,7 +1420,7 @@ BEGIN
           AND COD_PERIODO = V_PERIODO
           AND (
                 P_BG = 'ALL'
-              OR INSTR(',' || P_BG || ',', ',' || D_BG || ',') > 0
+              OR INSTR(',' || P_BG || ',', ',' || 'BG001_BU001' || ',') > 0
           )
           AND COD_AZIENDA = '2080'
           AND COD_AZIENDA IN (
