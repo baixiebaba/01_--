@@ -1,14 +1,16 @@
 /*******************************************************************************
  *                                  查询说明
  *-----------------------------------------------------------------------------
- * 最后更新时间：20261204 17:00
- * 本次修改：ALTER BY 20261204 15:40 SHIQINGFENG.EX 集团归属改为输出编码SUB/GIN/GEX，WHERE里不再出现中文常量，输出字段位置与REVM01版一致。
- * 上次修改：ALTER BY 20261204 14:50 SHIQINGFENG.EX 同步TOV收入取数切换：来源改为合并收入成本表按事业部成本口径取数，仅取集团外；对方公司、取整与分类限制口径同步。
+ * 最后更新时间：20261210 19:35
+ * 本次修改：ALTER BY 20261210 19:35 SHIQINGFENG.EX 事业部校验改为保留收入行：匹配不到事业部时该列为空，不再剔除行。
+ * 上次修改：ALTER BY 20261210 18:30 SHIQINGFENG.EX 增加映射后周转利润中心的事业部校验：收入所属事业部必须包含该利润中心，与TOV的MAPPED_FACT口径一致。
  *
  * 查询名称  ：应收周转收入明细表-收入过程数据检查
  * 源表      ：AW_MR9_REVM05_000001、TGK_FIMA_HISENSE.AW_RUL_COSMAP_000001、TGK_FIMA_HISENSE.AW_RUL_PCRMAP_000001、TGK_FIMA_HISENSE.AW_RUL_ATSMAP_000001、TGK_FIMA_HISENSE.V_REF_CATEGORIA、TGK_FIMA_HISENSE.AW_RUL_ARPCUS_000001、TGK_FIMA_HISENSE.AW_RUL_ARPPRC_000001、TGK_FIMA_HISENSE.DIM_RULE_FI_MR_AR_PROFIT_MAPPING 等，详见正文。
  *
  * 修改历史：
+ *   ALTER BY 20261210 19:35 SHIQINGFENG.EX 事业部校验改为保留收入行：匹配不到事业部时该列为空，不再剔除行。
+ *   ALTER BY 20261210 18:30 SHIQINGFENG.EX 增加映射后周转利润中心的事业部校验：收入所属事业部必须包含该利润中心，与TOV的MAPPED_FACT口径一致。
  *   ALTER BY 20261204 15:40 SHIQINGFENG.EX 集团归属改为输出编码SUB/GIN/GEX，WHERE里不再出现中文常量。
  *   ALTER BY 20261204 14:50 SHIQINGFENG.EX 同步TOV收入取数切换：来源改为合并收入成本表按事业部成本口径取数，仅取集团外；对方公司、取整与分类限制口径同步。
  *   ALTER BY 20261130 17:32 SHIQINGFENG.EX 同步TOV：收入客商按主分户映射表取主户编码与名称。
@@ -386,7 +388,9 @@ REVENUE_AGG AS (
 /* ALTER BY 20261204 15:40 SHIQINGFENG.EX 【集团外过滤】集团归属改为输出编码SUB/GIN/GEX，WHERE里不再出现中文常量。
    收入集团归属：按公司节点与对方公司节点判断集团外/集团内/子公司，编码含义见GRP_SCOPE_CODE。 */
 REVENUE_GEX AS (
+    /* ALTER BY 20261210 19:35 SHIQINGFENG.EX 【事业部】事业部取校验结果：匹配到利润中心配置取原事业部，匹配不到置空。 */
     SELECT R.*
+         , PS.COD_BG AS MATCHED_BG
          , CASE
              WHEN CUR_NODE.SELF_NODE = CASE
                                          WHEN CUR_NODE.IS_HITACHI = 1
@@ -400,6 +404,18 @@ REVENUE_GEX AS (
              ELSE 'GEX'
            END AS GRP_SCOPE_CODE
       FROM REVENUE_AGG R
+      /* ALTER BY 20261210 18:30 SHIQINGFENG.EX 【事业部】映射后的周转利润中心还要落在收入所属事业部的利润中心范围内，与TOV的MAPPED_FACT一致。
+         独立取利润中心配置而不复用REVENUE_PCR_SCOPE：该CTE被二次引用会让收入主表无法物化，执行时间从秒级劣化到分钟级。 */
+      /* ALTER BY 20261210 19:35 SHIQINGFENG.EX 改为保留收入行明细：匹配不到事业部只是该列为空，不剔除行，便于核对过程数据。 */
+      LEFT JOIN (
+        SELECT DISTINCT LTRIM(TRIM(P.COD_DEST2), '0') AS COD_DEST2
+             , P.COD_BG
+          FROM TGK_FIMA_HISENSE.AW_RUL_PCRMAP_000001 P
+         WHERE P.VALID_FR <= SUBSTR(${$Scenario.code}, 1, 4) || LPAD(${$Period.code}, 2, '0')
+           AND NVL(P.VALID_TO, '999999') >= SUBSTR(${$Scenario.code}, 1, 4) || LPAD(${$Period.code}, 2, '0')
+      ) PS
+        ON PS.COD_DEST2 = LTRIM(TRIM(R.MAPPED_PROFITCENTER_CODE), '0')
+       AND PS.COD_BG = R.BUSINESS_UNIT_CODE
       LEFT JOIN NODE_MAP CUR_NODE
         ON CUR_NODE.COD_SCENARIO = R.COD_SCENARIO
        AND CUR_NODE.COD_PERIODO = R.COD_PERIODO
@@ -422,7 +438,8 @@ REVENUE_FINAL AS (
          , R.COD_AZI_CTP
          , R.INCOME_PROFITCENTER_CODE
          , R.MAPPED_PROFITCENTER_CODE
-         , R.BUSINESS_UNIT_CODE
+         /* ALTER BY 20261210 19:35 SHIQINGFENG.EX 【事业部】改用校验后的事业部，匹配不到时为空，行仍保留。 */
+         , R.MATCHED_BG AS BUSINESS_UNIT_CODE
          , SUM(R.MANAGE_REV_AMT) AS MANAGE_REV_AMT
       FROM REVENUE_GEX R
       LEFT JOIN CUST_BRANCH_MAP CM
@@ -438,7 +455,7 @@ REVENUE_FINAL AS (
             , R.COD_AZI_CTP
             , R.INCOME_PROFITCENTER_CODE
             , R.MAPPED_PROFITCENTER_CODE
-            , R.BUSINESS_UNIT_CODE
+            , R.MATCHED_BG
 )
 SELECT R.COD_SCENARIO AS SCENARIO                                /* 场景 */
      , R.COD_PERIODO AS PERIODO                                  /* 期间 */

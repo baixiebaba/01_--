@@ -7,9 +7,9 @@ CREATE OR REPLACE PROCEDURE CPM_SP_M2M_ARP_TOV_M(
   /*******************************************************************************
    *                              存储过程说明
    *-----------------------------------------------------------------------------
-   * 最后更新时间：20261204 17:38
-   * 本次修改：ALTER BY 20261204 17:38 SHIQINGFENG.EX 收入挑行分区加入事业部：同一事业部的周转行才竞争承载收入，避免跨事业部抢行把另一份收入置零。
-   * 上次修改：ALTER BY 20261204 14:50 SHIQINGFENG.EX 收入取数切换：来源由REVM01改为合并收入成本表(REVM05)按事业部成本口径取数，仅取集团外；来源系统、对方公司、金额取整、基础行聚合、分类限制口径同步调整，合并收入表强制全表扫描避免逐户索引回表。
+   * 最后更新时间：20261211 18:00
+   * 本次修改：ALTER BY 20261211 18:00 SHIQINGFENG.EX 收入利润中心映射新增批次0，按公司+利润中心匹配并优先于批次1，占用映射不变。
+   * 上次修改：ALTER BY 20261210 19:55 SHIQINGFENG.EX 核心利润调整取数变换符号，金额取负。
    *
    * 过程名称  ：CPM_SP_M2M_ARP_TOV_M
    * 功能描述  ：装载应收周转计算汇总表
@@ -17,6 +17,8 @@ CREATE OR REPLACE PROCEDURE CPM_SP_M2M_ARP_TOV_M(
    * 目标表    ：AW_MR9_ARPM03_000001
    *
    * 修改历史：
+   *   ALTER BY 20261211 18:00 SHIQINGFENG.EX 收入利润中心映射新增批次0，按公司+利润中心匹配并优先于批次1，占用映射不变。
+   *   ALTER BY 20261210 19:55 SHIQINGFENG.EX 核心利润调整取数变换符号，金额取负。
    *   ALTER BY 20261204 17:38 SHIQINGFENG.EX 收入挑行分区加入事业部：同一事业部的周转行才竞争承载收入，避免跨事业部抢行把另一份收入置零。
    *   ALTER BY 20261204 14:50 SHIQINGFENG.EX 收入取数切换：来源由REVM01改为合并收入成本表(REVM05)按事业部成本口径取数，仅取集团外；来源系统、对方公司、金额取整、基础行聚合、分类限制口径同步调整，合并收入表强制全表扫描避免逐户索引回表。
    *   ALTER BY 20261130 17:17 SHIQINGFENG.EX 收入取数BSEG_FLJC改按月份限制：202611起纳入，此前月份排除。
@@ -178,6 +180,18 @@ BEGIN
   )
   WITH
   
+  /* ALTER BY 20261211 18:00 SHIQINGFENG.EX 【映射】收入专用批次0：按公司+源利润中心精确映射，优先于批次1，占用侧不引用。 */
+  ARPPRC_RULE_0 AS (
+    SELECT TRIM(COD_AZIENDA) AS COD_AZIENDA
+        , NULLIF(LTRIM(TRIM(SRC_PROFITCENTER_CODE), '0'), '') AS SRC_PROFITCENTER_CODE
+        , MAX(TRIM(COD_DEST2)) AS COD_DEST2
+      FROM AW_RUL_ARPPRC_000001
+    WHERE BATCH_ID = '0'
+      AND VALID_FR <= V_YEARMONTH
+      AND NVL(VALID_TO, '999999') >= V_YEARMONTH
+    GROUP BY TRIM(COD_AZIENDA)
+            , NULLIF(LTRIM(TRIM(SRC_PROFITCENTER_CODE), '0'), '')
+  ),
   ARPPRC_RULE_1 AS (
     SELECT TRIM(COD_AZIENDA) AS COD_AZIENDA
         , NULLIF(LTRIM(TRIM(SRC_PROFITCENTER_CODE), '0'), '') AS SRC_PROFITCENTER_CODE
@@ -1000,11 +1014,16 @@ BEGIN
   /* 利润中心映射：公司+渠道分组 → 按公司 → 按源利润中心 → 公司+物料组 → 原利润中心顺序回退。 */
   REVENUE_PROFIT AS (
     SELECT N.*
-        , NVL(NVL(P1.PROFITCENTER_CODE, R1.COD_DEST2), NVL(R2.COD_DEST2, NVL(P6.PROFITCENTER_CODE, NVL(N.SRC_COD_DEST2, 'ZZZZ')))) AS COD_DEST2
+        /* ALTER BY 20261211 18:00 SHIQINGFENG.EX 【映射】优先级插入批次0，位于公司+渠道规则之后、批次1之前。 */
+        , NVL(NVL(P1.PROFITCENTER_CODE, R0.COD_DEST2), NVL(R1.COD_DEST2, NVL(R2.COD_DEST2, NVL(P6.PROFITCENTER_CODE, NVL(N.SRC_COD_DEST2, 'ZZZZ'))))) AS COD_DEST2
       FROM REVENUE_NF N
       LEFT JOIN PROFIT_RULE_M1 P1
         ON P1.COMPANY_CODE = N.COD_AZIENDA
       AND P1.ONOFFLINE_CODE = N.D_ONOFFLINE
+      /* ALTER BY 20261211 18:00 SHIQINGFENG.EX 【映射】批次0按公司+源利润中心关联，仅收入取数引用。 */
+      LEFT JOIN ARPPRC_RULE_0 R0
+        ON R0.COD_AZIENDA = TRIM(N.COD_AZIENDA)
+      AND R0.SRC_PROFITCENTER_CODE = LTRIM(TRIM(N.SRC_COD_DEST2), '0')
       LEFT JOIN ARPPRC_RULE_1 R1
         ON R1.COD_AZIENDA = TRIM(N.COD_AZIENDA)
       LEFT JOIN ARPPRC_RULE_2 R2
@@ -1012,7 +1031,8 @@ BEGIN
       LEFT JOIN PROFIT_CENTER_RULE_6 P6
         ON P6.COMPANY_CODE = N.COD_AZIENDA
       AND P6.MATERIAL_GROUP_CODE = TRIM(N.MATERIAL_GROUP_CODE)
-    WHERE NVL(NVL(P1.PROFITCENTER_CODE, R1.COD_DEST2), NVL(R2.COD_DEST2, NVL(P6.PROFITCENTER_CODE, NVL(N.SRC_COD_DEST2, 'ZZZZ')))) <> 'ZZZZ'
+      /* ALTER BY 20261211 18:00 SHIQINGFENG.EX 【映射】剔除条件同步批次0。 */
+    WHERE NVL(NVL(P1.PROFITCENTER_CODE, R0.COD_DEST2), NVL(R1.COD_DEST2, NVL(R2.COD_DEST2, NVL(P6.PROFITCENTER_CODE, NVL(N.SRC_COD_DEST2, 'ZZZZ'))))) <> 'ZZZZ'
   ),
   /* ALTER BY 20261204 14:50 SHIQINGFENG.EX 【事业部】收入计算带出事业部，后续按事业部匹配周转。 */
   /* REVENUE_CALC：计算原始收入净额，不在此阶段复制类别。 */
@@ -1394,7 +1414,8 @@ BEGIN
         , 'CNY' AS COD_VALUTA
         , NULL AS D_BG
         , 0 AS AR_AMT
-        , NVL(P.BCY_AMT, 0) AS REV_AMT
+        /* ALTER BY 20261210 19:55 SHIQINGFENG.EX 【符号】核心利润调整金额取负，与其他收入来源的0-汇总方向一致。 */
+        , -1 * NVL(P.BCY_AMT, 0) AS REV_AMT
         , 0 AS F1_ODUE_AMT
         , 0 AS F2_EPAY_AMT
         , 0 AS F3_ECR_AMT
