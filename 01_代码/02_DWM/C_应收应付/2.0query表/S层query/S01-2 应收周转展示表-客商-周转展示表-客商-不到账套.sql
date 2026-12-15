@@ -1,14 +1,15 @@
 /*******************************************************************************
  *                                  查询说明
  *-----------------------------------------------------------------------------
- * 最后更新时间：20261203 10:00
- * 本次修改：ALTER BY 20261203 10:00 SHIQINGFENG.EX 按客商维度聚合金额字段，去掉公司编码及公司级关联，改为不到账套粒度。
- * 上次修改：ALTER BY 20261120 18:38 SHIQINGFENG.EX 新增销售部门层级七/六/五级分类字段，渠道层级分类字段改名前缀。
+ * 最后更新时间：20261215 10:57
+ * 本次修改：ALTER BY 20261215 10:57 ZHOUHONG.EX 类别取数新增ZFAMOUNT，同期调整数据随同类取数进入展示。
+ * 上次修改：ALTER BY 20261203 10:00 SHIQINGFENG.EX 按客商维度聚合金额字段，去掉公司编码及公司级关联，改为不到账套粒度。
  *
  * 查询名称  ：应收周转展示表-客商-周转展示表-客商-不到账套
  * 源表      ：AW_MR7_ARPA01_000001、TGK_FIMA_HISENSE.V_ED_D_CHANNEL_FLAT、TGK_FIMA_HISENSE.ED_D_SALE_DEPT_GERARCHIA_FLAT、TGK_FIMA_HISENSE.DEST3_GERARCHIA_FLAT 等，详见正文。
  *
  * 修改历史：
+ *   ALTER BY 20261215 10:57 ZHOUHONG.EX 类别取数新增ZFAMOUNT，同期调整数据随同类取数进入展示。
  *   ALTER BY 20261203 10:00 SHIQINGFENG.EX 按客商维度聚合金额字段，去掉公司编码及公司级关联，改为不到账套粒度。
  *   ALTER BY 20261120 18:38 SHIQINGFENG.EX 新增销售部门层级七/六/五级分类字段，渠道层级分类字段改名前缀。
  *   ALTER BY 20261112 16:39 SHIQINGFENG.EX 输出新增数据分类字段SRC_DETAIL，置于客商编码前。
@@ -121,7 +122,8 @@ SRC AS (
        AND T.COD_PERIODO = ${$Period.code}
        /* 公司和事业部范围由报表参数传入，保留 IN 写法支持多值参数。 */
        AND T.D_BG IN (${$ANL_D_BG.code})
-       AND T.COD_CATEGORIA = 'ZAMOUNT'
+       /* ALTER BY 20261215 10:57 ZHOUHONG.EX 类别取数新增ZFAMOUNT，同期调整数据放在该类别上，需一并取数。 */
+       AND T.COD_CATEGORIA IN ('ZAMOUNT', 'ZFAMOUNT')
        AND T.D_GRAN_CAL = 'ARTO_CUST'
 )
 SELECT

@@ -1,14 +1,16 @@
 /*******************************************************************************
  *                                  查询说明
  *-----------------------------------------------------------------------------
- * 最后更新时间：20261120 18:38
- * 本次修改：ALTER BY 20261120 18:38 SHIQINGFENG.EX 新增销售部门层级七/六/五级分类字段，渠道层级分类字段改名前缀。
- * 上次修改：ALTER BY 20261112 16:39 SHIQINGFENG.EX 输出新增数据分类字段SRC_DETAIL，置于客商编码前。
+ * 最后更新时间：20261215 10:57
+ * 本次修改：ALTER BY 20261215 10:57 ZHOUHONG.EX 类别取数新增ZFAMOUNT，同期调整数据随同类取数进入展示。
+ * 上次修改：ALTER BY 20261214 11:17 ZHOUHONG.EX 输出新增更新时间DATEUPD、更新人USERUPD两列，置于所有金额字段之后，输出123列→125列。
  *
  * 查询名称  ：应收周转展示表-客商-周转展示表-客商
  * 源表      ：AW_MR7_ARPA01_000001、TGK_FIMA_HISENSE.V_ED_D_CHANNEL_FLAT、TGK_FIMA_HISENSE.ED_D_SALE_DEPT_GERARCHIA_FLAT、TGK_FIMA_HISENSE.DEST3_GERARCHIA_FLAT 等，详见正文。
  *
  * 修改历史：
+ *   ALTER BY 20261215 10:57 ZHOUHONG.EX 类别取数新增ZFAMOUNT，同期调整数据随同类取数进入展示。
+ *   ALTER BY 20261214 11:17 ZHOUHONG.EX 输出新增更新时间DATEUPD、更新人USERUPD两列，置于所有金额字段之后，输出123列→125列。
  *   ALTER BY 20261120 18:38 SHIQINGFENG.EX 新增销售部门层级七/六/五级分类字段，渠道层级分类字段改名前缀。
  *   ALTER BY 20261112 16:39 SHIQINGFENG.EX 输出新增数据分类字段SRC_DETAIL，置于客商编码前。
  *   ALTER BY 20261109 18:00 SHIQINGFENG.EX 金额全为0的记录不再输出。
@@ -115,13 +117,17 @@ SRC AS (
          , T.LY_YTD_F6_INVSM_AMT
          , T.LY_YTD_F7_GSUB_AMT
          , T.LY_YTD_F8_ADJ_AMT
+     /* ALTER BY 20261214 11:17 ZHOUHONG.EX 带出源表审计字段，供展示层输出更新时间与更新人。 */
+         , T.DATEUPD
+         , T.USERUPD
       FROM AW_MR7_ARPA01_000001 T
      /* ALTER BY 20261103 11:41 SHIQINGFENG.EX 删除展示字段前的列字母注释，新增公司一级/二级分类编码及描述字段，未修改金额和过滤逻辑。 */
      WHERE T.COD_SCENARIO = ${$Scenario.code}
        AND T.COD_PERIODO = ${$Period.code}
        /* 公司和事业部范围由报表参数传入，保留 IN 写法支持多值参数。 */
        AND T.D_BG IN (${$ANL_D_BG.code})
-       AND T.COD_CATEGORIA = 'ZAMOUNT'
+       /* ALTER BY 20261215 10:57 ZHOUHONG.EX 类别取数新增ZFAMOUNT，同期调整数据放在该类别上，需一并取数。 */
+       AND T.COD_CATEGORIA IN ('ZAMOUNT', 'ZFAMOUNT')
        AND T.D_GRAN_CAL = 'ARTO_CUST'
 )
 SELECT
@@ -263,6 +269,10 @@ SELECT
      , S.LY_YTD_F6_INVSM_AMT AS LY_YTD_F6_INVSM_AMT
      , S.LY_YTD_F7_GSUB_AMT AS LY_YTD_F7_GSUB_AMT
      , S.LY_YTD_F8_ADJ_AMT AS LY_YTD_F8_ADJ_AMT
+/* ==================== DL ~ DM: 审计列 (2 列): 更新时间 / 更新人 ==================== */
+/* ALTER BY 20261214 11:17 ZHOUHONG.EX 末尾输出源表更新时间DATEUPD与更新人USERUPD，不改金额与过滤逻辑。 */
+     , S.DATEUPD AS DATEUPD                    /* 更新时间 */
+     , S.USERUPD AS USERUPD                    /* 更新人 */
   FROM SRC S
 /* 渠道层级扁平视图：用 D_CHANNEL 匹配 COD，带出一级/二级公司分类（第 6/7 级编码）。 */
 /* ALTER BY 20261103 14:08 SHIQINGFENG.EX 为公司分类层级关联增加 COD_GERARCHIA='01' 限制，未修改业务逻辑。 */

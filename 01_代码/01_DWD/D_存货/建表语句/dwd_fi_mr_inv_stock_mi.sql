@@ -2,14 +2,16 @@
 -- 表名   ：dwd.dwd_fi_mr_inv_stock_mi
 -- 中文名 ：生产物资库存明细（在库 + 发出在途 + 采购在途）
 -- 分层   ：DWD 明细表
--- 依据   ：存货-字段设计 v0.26（56 字段）
--- 模型   ：DUPLICATE KEY（明细不去重，11 字段主键唯一性由 ETL 保证）
+-- 依据   ：存货-字段设计 v0.26（57 字段，新增 sap_sys_id 系统标识）
+-- 模型   ：DUPLICATE KEY（明细不去重，业务主键唯一性由 ETL 保证）
+-- 规范   ：Doris建表规范 v1.0（小写字段 / key 前置且与分桶同列同序 / load_dt 末位 /
+--          3 副本 zstd / 数字统一 decimal(27,9) / 禁用 IF NOT EXISTS）
 -- 排序键 ：dt_month, company_code, werks
 -- 分桶   ：HASH(dt_month, company_code, werks)
 -- 分区   ：无
 -- =============================================================================
 
-CREATE TABLE IF NOT EXISTS dwd.dwd_fi_mr_inv_stock_mi
+CREATE TABLE dwd.dwd_fi_mr_inv_stock_mi
 (
     -- ---------------------------- Key 列（3） ----------------------------
     dt_month            VARCHAR(6)    NOT NULL COMMENT '期间 YYYYMM',
@@ -69,6 +71,7 @@ CREATE TABLE IF NOT EXISTS dwd.dwd_fi_mr_inv_stock_mi
     acct_src_code       VARCHAR(20)   NULL COMMENT '原始科目编码',
     acct_map_code       VARCHAR(20)   NULL COMMENT '映射后统一科目编码',
     ma_acct_code        VARCHAR(20)   NULL COMMENT '管报科目（库存类型）',
+    sap_sys_id          VARCHAR(3)    NULL COMMENT '系统标识（600/700/800/810/900，直取 mandt；关联主数据必带）',
     load_dt             DATETIME      NULL COMMENT '加载时间（源设计 timestamp）'
 )
 DUPLICATE KEY(dt_month, company_code, werks)
