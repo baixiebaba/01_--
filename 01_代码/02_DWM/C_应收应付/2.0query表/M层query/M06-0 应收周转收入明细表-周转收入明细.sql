@@ -1,14 +1,16 @@
 /*******************************************************************************
  *                                  查询说明
  *-----------------------------------------------------------------------------
- * 最后更新时间：20261204 17:09
- * 本次修改：ALTER BY 20261204 17:09 SHIQINGFENG.EX 输出增加排序：事业部、公司、客商、利润中心。
- * 上次修改：ALTER BY 20261202 17:20 SHIQINGFENG.EX 同期数据改取 LYA 场景：当年 LYA 取同期当月与累计，上一年 LYA 取年初 12 月。
+ * 最后更新时间：20261216 10:45
+ * 本次修改：ALTER BY 20261216 10:45 ZHOUHONG.EX 客商/主户/分户名称、国家名称、二级性质当期无数据时回退取当年历史期间值，避免仅累计有数的行名称为空。
+ * 上次修改：ALTER BY 20261216 10:32 ZHOUHONG.EX 更新时间、更新人优先取当期，仅累计有数的行回退取历史期间，避免展示为空。
  *
  * 查询名称  ：应收周转收入明细表-周转收入明细
  * 源表      ：AW_MR9_ARPM03_000001、TGK_FIMA_HISENSE.V_ED_D_CHANNEL_FLAT、TGK_FIMA_HISENSE.ED_D_SALE_DEPT_GERARCHIA_FLAT、TGK_FIMA_HISENSE.DEST3_GERARCHIA_FLAT 等，详见正文。
  *
  * 修改历史：
+ *   ALTER BY 20261216 10:45 ZHOUHONG.EX 客商/主户/分户名称、国家名称、二级性质当期无数据时回退取当年历史期间值，避免仅累计有数的行名称为空。
+ *   ALTER BY 20261216 10:32 ZHOUHONG.EX 更新时间、更新人优先取当期，仅累计有数的行回退取历史期间，避免展示为空。
  *   ALTER BY 20261204 17:09 SHIQINGFENG.EX 输出增加排序：事业部、公司、客商、利润中心。
  *   ALTER BY 20261202 17:20 SHIQINGFENG.EX 同期数据改取 LYA 场景：当年 LYA 取同期当月与累计，上一年 LYA 取年初 12 月。
  *   ALTER BY 20261120 18:38 SHIQINGFENG.EX 新增销售部门层级七/六/五级分类字段，渠道层级分类字段改名前缀。
@@ -73,15 +75,21 @@ SELECT
             ELSE B.SRC_DETAIL
        END AS SRC_DETAIL                                                         /* 数据分类 */
      , B.CUST_CODE                                                               /* 客商编码 */
-     , MAX(CASE WHEN B.COD_PERIODO = ${$Period.code} THEN B.CUST_NAME    END) AS CUST_NAME  /* 客商名称 */
+ /* ALTER BY 20261216 10:45 ZHOUHONG.EX 名称类字段改为当期优先、累计行回退取当年历史期间值，避免当期无数据时名称为空。 */
+     , COALESCE(MAX(CASE WHEN B.IS_PRIOR = 'N' AND B.COD_PERIODO = ${$Period.code} THEN B.CUST_NAME END)
+              , MAX(CASE WHEN B.IS_PRIOR = 'N' THEN B.CUST_NAME END))             AS CUST_NAME  /* 客商名称 */
      , B.CUST_HEAD_CODE                                                          /* 主户编码 */
-     , MAX(CASE WHEN B.COD_PERIODO = ${$Period.code} THEN B.CUST_HEAD_NAME  END) AS CUST_HEAD_NAME  /* 主户名称 */
+     , COALESCE(MAX(CASE WHEN B.IS_PRIOR = 'N' AND B.COD_PERIODO = ${$Period.code} THEN B.CUST_HEAD_NAME END)
+              , MAX(CASE WHEN B.IS_PRIOR = 'N' THEN B.CUST_HEAD_NAME END))        AS CUST_HEAD_NAME  /* 主户名称 */
      , B.CUST_BRANCH_CODE                                                        /* 分户编码 */
-     , MAX(CASE WHEN B.COD_PERIODO = ${$Period.code} THEN B.CUST_BRANCH_NAME END) AS CUST_BRANCH_NAME  /* 分户名称 */
+     , COALESCE(MAX(CASE WHEN B.IS_PRIOR = 'N' AND B.COD_PERIODO = ${$Period.code} THEN B.CUST_BRANCH_NAME END)
+              , MAX(CASE WHEN B.IS_PRIOR = 'N' THEN B.CUST_BRANCH_NAME END))      AS CUST_BRANCH_NAME  /* 分户名称 */
      , B.GRP_SCOPE                                                               /* 集团归属范围 */
      , B.COD_AZI_CTP                                                             /* 对方公司 */
-     , MAX(CASE WHEN B.COD_PERIODO = ${$Period.code} THEN B.COUNTRY_NAME   END) AS COUNTRY_NAME  /* 国家名称 */
-     , MAX(CASE WHEN B.COD_PERIODO = ${$Period.code} THEN B.NATURE_L2_NAME  END) AS NATURE_L2_NAME  /* 二级性质 */
+     , COALESCE(MAX(CASE WHEN B.IS_PRIOR = 'N' AND B.COD_PERIODO = ${$Period.code} THEN B.COUNTRY_NAME END)
+              , MAX(CASE WHEN B.IS_PRIOR = 'N' THEN B.COUNTRY_NAME END))          AS COUNTRY_NAME  /* 国家名称 */
+     , COALESCE(MAX(CASE WHEN B.IS_PRIOR = 'N' AND B.COD_PERIODO = ${$Period.code} THEN B.NATURE_L2_NAME END)
+              , MAX(CASE WHEN B.IS_PRIOR = 'N' THEN B.NATURE_L2_NAME END))        AS NATURE_L2_NAME  /* 二级性质 */
  /* ALTER BY 20261103 11:49 SHIQINGFENG.EX 补充公司一级、二级分类编码及描述，D_CHANNEL作为公司三级分类，统一渠道层级视图来源，未修改金额和过滤逻辑。 */
  /* ALTER BY 20261103 14:08 SHIQINGFENG.EX 为公司分类层级关联增加 COD_GERARCHIA='01' 限制，未修改业务逻辑。 */
  /* 渠道层级分类: D_CHANNEL为公司三级分类，E6为一级分类，E5为二级分类。 */
@@ -142,9 +150,12 @@ SELECT
              WHEN B.IS_PRIOR = 'Y' AND B.COD_PERIODO BETWEEN '01' AND ${$Period.code}
                THEN B.REV_AMT
            END)              AS YTD_LY_REV_AMT                                   /* 上年同期累计收入金额 */
- /* 更新信息 */
-     , MAX(CASE WHEN B.COD_PERIODO = ${$Period.code} THEN B.DATEUPD     END) AS DATEUPD /* 更新时间 */
-     , MAX(CASE WHEN B.COD_PERIODO = ${$Period.code} THEN B.USERUPD     END) AS USERUPD /* 更新用户 */
+ /* 更新信息：当期有数据优先取当期；当月无数据仅累计有数（如历史期间残留）时回退取该行当年实际数据的最新更新时间。 */
+ /* ALTER BY 20261216 10:32 ZHOUHONG.EX 更新时间、更新人增加累计行回退取数，避免仅历史期间有数的行展示为空。 */
+     , COALESCE(MAX(CASE WHEN B.IS_PRIOR = 'N' AND B.COD_PERIODO = ${$Period.code} THEN B.DATEUPD END)
+              , MAX(CASE WHEN B.IS_PRIOR = 'N' THEN B.DATEUPD END))        AS DATEUPD /* 更新时间 */
+     , COALESCE(MAX(CASE WHEN B.IS_PRIOR = 'N' AND B.COD_PERIODO = ${$Period.code} THEN B.USERUPD END)
+              , MAX(CASE WHEN B.IS_PRIOR = 'N' THEN B.USERUPD END))        AS USERUPD /* 更新用户 */
 
   FROM BASE B
 /* 渠道层级扁平表 */
