@@ -1,9 +1,9 @@
 /*******************************************************************************
  *                                  脚本说明
  *-----------------------------------------------------------------------------
- * 最后更新时间：20261126 19:30
- * 本次修改：ALTER BY 20261126 19:30 SHIQINGFENG.EX 新增
- * 上次修改：
+ * 最后更新时间：20261216 14:41
+ * 本次修改：ALTER BY 20261216 14:41 ZHOUHONG.EX 参数日期回退天数由7改为8，次月8日运行仍取上月。
+ * 上次修改：ALTER BY 20261126 19:30 SHIQINGFENG.EX 新增
  *
  * 脚本名称  ：dwd_fi_mr_ar_imocc_mi.sql
  * 功能描述  ：装载国际营销应收占用明细。
@@ -11,10 +11,12 @@
  * 目标表    ：dwd.dwd_fi_mr_ar_imocc_mi
  *
  * 修改历史：
+ *   ALTER BY 20261216 14:41 ZHOUHONG.EX 参数日期回退天数由7改为8，次月8日运行仍取上月。
  *   ALTER BY 20261126 19:30 SHIQINGFENG.EX 新增
  ******************************************************************************/
 -- 业务输入：运行月份基准日，格式YYYYMMDD，约定为参数月01日。
-SET @year_month_day = DATE_FORMAT((CURDATE() - INTERVAL 7 DAY), '%Y%m01');
+/* ALTER BY 20261216 14:41 ZHOUHONG.EX 回退天数7改8，次月8日运行仍取上月参数。 */
+SET @year_month_day = DATE_FORMAT((CURDATE() - INTERVAL 8 DAY), '%Y%m01');
 --SET @year_month_day = '20260801';
 -- 分区月份：YYYYMM。
 SET @dt_month = LEFT(@year_month_day, 6);

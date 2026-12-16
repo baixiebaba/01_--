@@ -1,9 +1,9 @@
 /*******************************************************************************
  *                                  脚本说明
  *-----------------------------------------------------------------------------
- * 最后更新时间：20261130 15:45
- * 本次修改：ALTER BY 20261130 15:45 SHIQINGFENG.EX 新增BSID/BSIK未清项目装载，用上一段落表结果排除已取凭证。
- * 上次修改：ALTER BY 20261126 19:30 SHIQINGFENG.EX 新增
+ * 最后更新时间：20261216 14:41
+ * 本次修改：ALTER BY 20261216 14:41 ZHOUHONG.EX 参数日期回退天数由7改为8，次月8日运行仍取上月。
+ * 上次修改：ALTER BY 20261130 15:45 SHIQINGFENG.EX 新增BSID/BSIK未清项目装载，用上一段落表结果排除已取凭证。
  *
  * 脚本名称  ：dwd_fi_mr_arap_bseg_mi.sql
  * 功能描述  ：装载六套SAP BKPF+BSEG的已清、本月未清、提前回款及BSID/BSIK未清凭证行项目，供往来账龄明细脚本读取。
@@ -12,12 +12,14 @@
  * 目标表    ：dwd.dwd_fi_mr_arap_bseg_mi
  *
  * 修改历史：
+ *   ALTER BY 20261216 14:41 ZHOUHONG.EX 参数日期回退天数由7改为8，次月8日运行仍取上月。
  *   ALTER BY 20261130 15:45 SHIQINGFENG.EX 新增BSID/BSIK未清项目装载，用上一段落表结果排除已取凭证。
  *   ALTER BY 20261126 19:30 SHIQINGFENG.EX 新增
  ******************************************************************************/
 
 -- 业务输入：运行月份基准日，须与 dwd_fi_mr_arap_detail_mi.sql 的 @year_month_day 保持一致。
-SET @year_month_day = DATE_FORMAT((CURDATE() - INTERVAL 7 DAY), '%Y%m01');
+/* ALTER BY 20261216 14:41 ZHOUHONG.EX 回退天数7改8，次月8日运行仍取上月参数。 */
+SET @year_month_day = DATE_FORMAT((CURDATE() - INTERVAL 8 DAY), '%Y%m01');
 --SET @year_month_day = '20260801';
 -- 分区月份：YYYYMM，写入 dt_month。
 SET @dt_month = LEFT(@year_month_day, 6);
