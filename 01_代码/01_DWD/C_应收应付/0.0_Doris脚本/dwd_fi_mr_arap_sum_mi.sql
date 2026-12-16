@@ -1,9 +1,9 @@
 /*******************************************************************************
  *                                  脚本说明
  *-----------------------------------------------------------------------------
- * 最后更新时间：20261130 18:20
- * 本次修改：ALTER BY 20261130 18:20 SHIQINGFENG.EX 信汇客商名称改按公司主数据level10叶子节点取名称。
- * 上次修改：ALTER BY 20261130 17:58 SHIQINGFENG.EX 信汇客商名称改取对方公司名称。
+ * 最后更新时间：20261215 18:28
+ * 本次修改：ALTER BY 20261215 18:28 ZHOUHONG.EX 开票样机（INV_SAMPLE）利润中心按超期款同口径映射：补充原始利润中心，按batch_id=4映射并回退去前导0原值。
+ * 上次修改：ALTER BY 20261130 18:20 SHIQINGFENG.EX 信汇客商名称改按公司主数据level10叶子节点取名称。
  *
  * 脚本名称  ：dwd_fi_mr_arap_sum_mi.sql
  * 功能描述  ：汇总装载往来账龄数据。
@@ -17,6 +17,7 @@
  *             两文件必须同步维护：任何业务逻辑改动都要同时改。
  *
  * 修改历史：
+ *   ALTER BY 20261215 18:28 ZHOUHONG.EX 开票样机（INV_SAMPLE）利润中心按超期款同口径映射：补充原始利润中心，按batch_id=4映射并回退去前导0原值。
  *   ALTER BY 20261130 18:20 SHIQINGFENG.EX 信汇客商名称改按公司主数据level10叶子节点取名称。
  *   ALTER BY 20261130 17:58 SHIQINGFENG.EX 信汇客商名称改取对方公司名称。
  *   ALTER BY 20261126 19:30 SHIQINGFENG.EX 新增
@@ -644,7 +645,7 @@ overdue_sample_src AS (
     HAVING SUM(COALESCE(s.overdue_adj_after_amt, 0)) <> 0
         OR SUM(COALESCE(s.inv_sample_amt, 0)) <> 0
 ),
--- OVERDUE：读取目标月份有效的batch_id=4（旧利润中心→新利润中心）映射，并按去前导0后的旧利润中心去重，避免放大金额。
+-- OVERDUE / INV_SAMPLE：读取目标月份有效的batch_id=4（旧利润中心→新利润中心）映射，并按去前导0后的旧利润中心去重，避免放大金额。
 overdue_profitcenter_rule AS (
     SELECT NULLIF(LTRIM(TRIM(pm.src_profitcenter_code), '0'), '') AS src_profitcenter_code
          , MAX(NULLIF(LTRIM(TRIM(pm.profitcenter_code), '0'), '')) AS profitcenter_code
@@ -694,7 +695,7 @@ overdue_fact AS (
         ON r.src_profitcenter_code = NULLIF(LTRIM(TRIM(s.profitcenter_code), '0'), '')
      WHERE COALESCE(overdue_amount, 0) <> 0
 ),
--- INV_SAMPLE：标准化为窄事实接口，直接取样机款金额。
+-- INV_SAMPLE：标准化为窄事实接口，直接取样机款金额；利润中心与OVERDUE同口径：原利润中心去前导0后保留，命中映射输出新利润中心，未命中回退原值。
 sample_fact AS (
     SELECT @dt_month AS dt_month, LEFT(@dt_month, 4) AS `year`, RIGHT(@dt_month, 2) AS `month`
          , company_code, cust_code, cust_name
@@ -712,10 +713,12 @@ sample_fact AS (
          , NULL AS cc_cust_group_code
          , NULL AS cc_cust_group_name
          , NULL AS onoffline_code, NULL AS onoffline_name
-         , NULL AS src_profitcenter_code, NULL AS src_profitcenter_name
+         , NULLIF(LTRIM(TRIM(s.profitcenter_code), '0'), '') AS src_profitcenter_code  -- ALTER BY 20261215 18:28 ZHOUHONG.EX 原为NULL，补充去前导0原始利润中心（同OVERDUE）
+         , s.profitcenter_name AS src_profitcenter_name                              -- ALTER BY 20261215 18:28 ZHOUHONG.EX 原为NULL，补充原始利润中心名称（同OVERDUE）
          , NULL AS material_group_code
          , NULL AS material_group_name
-         , profitcenter_code, profitcenter_name
+         , COALESCE(r.profitcenter_code, NULLIF(LTRIM(TRIM(s.profitcenter_code), '0'), '')) AS profitcenter_code  -- ALTER BY 20261215 18:28 ZHOUHONG.EX 原直接输出原值，改为按batch_id=4映射并回退去前导0原值
+         , COALESCE(r.profitcenter_name, s.profitcenter_name) AS profitcenter_name                                 -- ALTER BY 20261215 18:28 ZHOUHONG.EX 原直接输出原名称，命中映射输出新名称否则回退原名
          , NULL AS bus_range_code, NULL AS bus_range_name
          , NULL AS marketing_dept_code, NULL AS marketing_dept_name
          , NULL AS pay_reason_code, 'CNY' AS bcy_code, 'CNY' AS qcy_code
@@ -726,6 +729,8 @@ sample_fact AS (
          , NULL AS exchange_rate_eval_flag, NULL AS is_apar_flag
          , '1' AS aging_seg_code, inv_sample_amount AS bcy_amt, inv_sample_amount AS qcy_amt
       FROM overdue_sample_src s
+      LEFT JOIN overdue_profitcenter_rule r  -- ALTER BY 20261215 18:28 ZHOUHONG.EX 新增：利润中心映射（同OVERDUE）
+        ON r.src_profitcenter_code = NULLIF(LTRIM(TRIM(s.profitcenter_code), '0'), '')
      WHERE COALESCE(inv_sample_amount, 0) <> 0
 ),
 -- SMS/UREB：按最新装载记录聚合各公司、客商和返利类别的余额。
