@@ -1,9 +1,9 @@
 /*******************************************************************************
  *                                  脚本说明
  *-----------------------------------------------------------------------------
- * 最后更新时间：20261216 14:41
- * 本次修改：ALTER BY 20261216 14:41 ZHOUHONG.EX 参数日期回退天数由7改为8，次月8日运行仍取上月。
- * 上次修改：ALTER BY 20261215 18:28 ZHOUHONG.EX 开票样机（INV_SAMPLE）利润中心按超期款同口径映射：补充原始利润中心，按batch_id=4映射并回退去前导0原值。
+ * 最后更新时间：20261216 16:23
+ * 本次修改：ALTER BY 20261216 16:23 ZHOUHONG.EX 信汇数据补充利润中心按公司映射及2080、6005默认值。
+ * 上次修改：ALTER BY 20261216 14:41 ZHOUHONG.EX 参数日期回退天数由7改为8，次月8日运行仍取上月。
  *
  * 脚本名称  ：sum使用客户大表.sql
  * 功能描述  ：汇总装载往来账龄数据。
@@ -16,6 +16,7 @@
  *             两文件必须同步维护：任何业务逻辑改动都要同时改。
  *
  * 修改历史：
+ *   ALTER BY 20261216 16:23 ZHOUHONG.EX 信汇数据补充利润中心按公司映射及2080、6005默认值。
  *   ALTER BY 20261216 14:41 ZHOUHONG.EX 参数日期回退天数由7改为8，次月8日运行仍取上月。
  *   ALTER BY 20261215 18:28 ZHOUHONG.EX 开票样机（INV_SAMPLE）利润中心按超期款同口径映射：补充原始利润中心，按batch_id=4映射并回退去前导0原值。
  *   ALTER BY 20261130 18:20 SHIQINGFENG.EX 信汇客商名称改按公司主数据level10叶子节点取名称。
@@ -391,6 +392,20 @@ aging_seg_cfg AS (
      WHERE NVL(r.valid_fr, '202401') <= @dt_month
        AND NVL(r.valid_to, '999999') >= @dt_month
 ),
+/* XH信汇：读取目标月份有效的batch_id=2（按公司映射）规则，按公司主数据展开模糊匹配的公司编码。 */
+/* ALTER BY 20261216 16:23 ZHOUHONG.EX 新增：信汇利润中心按公司映射。 */
+xh_profitcenter_rule AS (
+    SELECT NULLIF(LTRIM(TRIM(b.cod_azienda), '0'), '') AS company_code
+         , MAX(NULLIF(LTRIM(TRIM(pm.profitcenter_code), '0'), '')) AS profitcenter_code
+         , MAX(NULLIF(TRIM(pm.profitcenter_name), '')) AS profitcenter_name
+      FROM dim.dim_rule_fi_mr_ar_profit_mapping pm
+      LEFT JOIN ods.odsfima_azienda b
+        ON b.cod_azienda LIKE TRIM(pm.company_code)
+     WHERE CAST(pm.batch_id AS INT) = 2
+       AND NVL(pm.valid_fr, '202401') <= @dt_month
+       AND NVL(pm.valid_to, '999999') >= @dt_month
+     GROUP BY NULLIF(LTRIM(TRIM(b.cod_azienda), '0'), '')
+),
 -- XH应收/XH应付：按票据编号、子序号和区间保留最新票据记录，并保留SIGN_DATE作为账龄起算日。
 xh_parsed AS (
     SELECT ROW_NUMBER() OVER (
@@ -506,8 +521,18 @@ xh_ar_fact AS (
          , NULL AS src_profitcenter_name
          , NULL AS material_group_code
          , NULL AS material_group_name
-         , NULL AS profitcenter_code
-         , NULL AS profitcenter_name
+         , COALESCE(r.profitcenter_code
+                  , CASE NULLIF(LTRIM(TRIM(x.ar_bukrs), '0'), '')
+                        WHEN '2080' THEN '101011000'
+                        WHEN '6005' THEN '105999000'
+                    END
+                   ) AS profitcenter_code  /* ALTER BY 20261216 16:23 ZHOUHONG.EX 新增：信汇利润中心按公司映射 */
+         , COALESCE(r.profitcenter_name
+                  , CASE NULLIF(LTRIM(TRIM(x.ar_bukrs), '0'), '')
+                        WHEN '2080' THEN '海信商用显示-LED一体机'
+                        WHEN '6005' THEN 'Gorenje公共'
+                    END
+                   ) AS profitcenter_name  /* ALTER BY 20261216 16:23 ZHOUHONG.EX 新增：信汇利润中心按公司映射 */
          , NULL AS bus_range_code
          , NULL AS bus_range_name
          , NULL AS marketing_dept_code
@@ -540,6 +565,8 @@ xh_ar_fact AS (
                    FROM ods.odsmr_v_sync_azienda_level10
                   WHERE isleaf = 1) cap
         ON cap.cod_azienda = COALESCE(x.ap_bukrs, 'Z001')
+      LEFT JOIN xh_profitcenter_rule r  /* ALTER BY 20261216 16:23 ZHOUHONG.EX 新增：信汇利润中心按公司映射 */
+        ON r.company_code = NULLIF(LTRIM(TRIM(x.ar_bukrs), '0'), '')
      WHERE COALESCE(x.ar_bukrs, '') <> COALESCE(x.ap_bukrs, '')
        AND COALESCE(x.ar_bukrs, '') <> ''
        AND x.ar_bukrs NOT IN ('9000', '9002', '9003', '9005', '9008')
@@ -580,8 +607,18 @@ xh_ap_fact AS (
          , NULL AS src_profitcenter_name
          , NULL AS material_group_code
          , NULL AS material_group_name
-         , NULL AS profitcenter_code
-         , NULL AS profitcenter_name
+         , COALESCE(r.profitcenter_code
+                  , CASE NULLIF(LTRIM(TRIM(x.ap_bukrs), '0'), '')
+                        WHEN '2080' THEN '101011000'
+                        WHEN '6005' THEN '105999000'
+                    END
+                   ) AS profitcenter_code  /* ALTER BY 20261216 16:23 ZHOUHONG.EX 新增：信汇利润中心按公司映射 */
+         , COALESCE(r.profitcenter_name
+                  , CASE NULLIF(LTRIM(TRIM(x.ap_bukrs), '0'), '')
+                        WHEN '2080' THEN '海信商用显示-LED一体机'
+                        WHEN '6005' THEN 'Gorenje公共'
+                    END
+                   ) AS profitcenter_name  /* ALTER BY 20261216 16:23 ZHOUHONG.EX 新增：信汇利润中心按公司映射 */
          , NULL AS bus_range_code
          , NULL AS bus_range_name
          , NULL AS marketing_dept_code
@@ -614,6 +651,8 @@ xh_ap_fact AS (
                    FROM ods.odsmr_v_sync_azienda_level10
                   WHERE isleaf = 1) car
         ON car.cod_azienda = COALESCE(x.ar_bukrs, 'Z001')
+      LEFT JOIN xh_profitcenter_rule r  /* ALTER BY 20261216 16:23 ZHOUHONG.EX 新增：信汇利润中心按公司映射 */
+        ON r.company_code = NULLIF(LTRIM(TRIM(x.ap_bukrs), '0'), '')
      WHERE COALESCE(x.ar_bukrs, '') <> COALESCE(x.ap_bukrs, '')
        AND COALESCE(x.ap_bukrs, '') <> ''
        AND x.ap_bukrs NOT IN ('9000', '9002', '9003', '9005', '9008')
