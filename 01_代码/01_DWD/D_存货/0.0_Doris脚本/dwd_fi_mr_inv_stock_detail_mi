@@ -1,0 +1,948 @@
+-- DORIS sql
+-- ******************************************************************** --
+-- 目标表: test.dwd_fi_mr_inv_stock_detail_mi（生产物资库存明细：在库/发出在途/采购在途）
+-- 本脚本范围: ①S031 生产物资在库汇总 + ⑤MKOL 寄售 + ⑥MSLB 带料外协 + ⑦ZRSD033 发出在途
+--             + ⑧ZLAGRIR02 采购在途 + ⑨ZMB005 理论库存（②③④ 来源段暂不在本脚本内）
+-- 源表1 : dwd.dwd_fi_mr_sap_inv_summary_di   生产物资在库汇总（①S031，600/700/800/810/900 五套统一）
+-- 源表2 : dim.dim_rule_fi_mr_inv_loc_attr    库位属性维护（DIM05，排除 inv_stage_code='MM07' 的工厂+库位）
+-- 源表3 : ods.odss600/700/800/900_mkol       供应商寄售特殊库存（⑤，sobkz='K'；810 无 mkol 表）
+-- 源表4 : ods.odss600/700/800/810/900_mslb   供应商特殊库存（⑥，sobkz='O'；810 实测 sobkz='1'、900 空表）
+-- 源表5 : ods.odss600_ztso04 / odss700_ztsd033 / odss800_ztsd033n / odss900_ztsd033  交货未开票（⑦）
+-- 源表6 : ods.odss600_zlagrir02              采购未交订单（⑧，menge-mengr>0）
+-- 源表7 : ods.odss600/700/800/900_zmb005     供应商库存（理论库存）（⑨，labst≠0）
+-- 公共表 : ods.odss600/700/800/810/900_mbewh（MBEWH 取价，先 verpr 后 stprs）
+--          ods.odss600/700/800/900_t001k（工厂→记账公司）/ ods.odss600/700/800/900_t001（公司本位币）
+--          dim.dim_fi_mr_material_dd（物料大表 MEINS）/ dw.dim_supplier_base_info_dd（客商名称）
+--          ods.odss600/700/800/900_kna1（⑦ 客户名称）/ ods.odss600/700/800/900_lfa1（⑨ 供应商名称）
+-- 设计依据: 《存货-数据模型详细设计文档》sheet「DWD01-D 生产物资库存明细」（飞书 2026-12-17 版，含源5~源9 逻辑）
+-- V1.create time: 2026/12/16   修改人: chendong3.ex
+--    ① 按文档重排 51 字段；主键 7 列：dt_month + company_code + werks_code + lgort_code + material_code + ods_src + stock_status
+--    ② system_src = CONCAT('SAP', summary.mandt) → SAP600/SAP610/SAP700/SAP800/SAP810/SAP900
+--    ③ ods_src 常量 = 'S031(SUMMARY)'（2026-12-16 文档修订）
+-- V2.create time: 2026/12/17   修改人: chendong3.ex
+--    ④ 新增来源段 ⑤MKOL / ⑥MSLB / ⑦ZRSD033 / ⑧ZLAGRIR02 / ⑨ZMB005，均按 dt_month + ods_src 先删后插
+--    ⑤ 取价统一走 MBEWH：先 verpr 后 stprs、两价都缺→0；price_src 打标 MBEWH-verpr / MBEWH-stprs
+--    ⑥ ⑤⑥⑦⑨ 公司(T001K)/币种(T001)/单位(物料大表) 按账套 mandt 关联；⑧ 币种取源表 waers、金额取 dmbgr
+--    ⑦ 600 账套源表 odss600_ztso04 无 wkpsl/fkstk/vbeln_j/posnn 列，按同义列替代：
+--       未开票数量 = lfimg - fkimg、开票状态 = fksta≠'C'、交货单号 = vbeln、行项目 = posnr、过账日期 = erdat（待源端确认）
+--    ⑧ ⑦⑨ 过滤 qty>0（未开票数量为 0/空的明细行不落）；⑨ 按 物料+工厂+供应商 汇总 SUM(labst)
+-- 202611 实测预期行数（过滤后、关联前）：⑤ MKOL 25,379（600 1,230 / 700 3,781 / 800 7,571 / 900 12,797；800 已剔除 VMI 供方 715 行）
+--   ⑥ MSLB 1,157（600 495 / 700 13 / 800 649 / 810 0）；⑦ ZRSD033 10,289,608（600 10,105,432 / 700 57,048 / 800 81,606 / 900 45,522）
+--   ⑧ ZLAGRIR02 37,506；⑨ ZMB005 40,529（四套 union 后按 物料+工厂+供应商 汇总的组数）
+-- 更新方式: 增量更新，按 dt_month 先删后插（DELETE dt_month + ods_src → INSERT），脚本可重跑
+-- ★实际目标表（test.dwd_fi_mr_inv_stock_detail_mi）为 DUPLICATE KEY(dt_month, company_code, werks_code)、
+--   且【未定义分区】，无 dt_month 分区可覆盖；故：
+--   ① 不再做「单列 INSERT INTO (dt_month)」占位建分区——该表 15 个 NOT NULL 列，占位行违反约束被 strict mode 过滤（1105）；
+--   ② 不用 INSERT OVERWRITE（整表覆盖会误删其他期间/其他来源段），改为按 dt_month + ods_src 删当月本源段后 INSERT。
+-- 行数预期: 目标表当月行数 ≈ 源表当月 spmon 行数（排除 MM07 库位后）；源表为 DUPLICATE KEY，
+--          同一 (bukrs,werks,lgort,matnr,spmon) 跨 mandt 存在重复键（202611 实测 4,138 组），
+--          本脚本【不聚合、逐行写入】，由目标表模型承接（若目标表为 UNIQUE KEY 模型需改为按主键聚合）
+-- ******************************************************************** --
+--set @year_month_day = date_format((curdate() - INTERVAL 25 DAY) ,'%Y%m01') ;
+-- 手工补数时放开下面一行指定月份（格式 YYYYMM01）
+ set @year_month_day = '20261101' ;
+
+set @dt_month = left(@year_month_day, 6) ;                                              -- 分区：YYYYMM
+-- 业务日期：当前 dt_month 的最后一天（如 202611 → 2026-11-30）
+set @stock_dt = last_day(str_to_date(concat(@dt_month, '01'), '%Y%m%d')) ;
+
+-- ==================================================================== --
+-- 主装载：删除当月本源段 → 重新写入（幂等可重跑）
+-- 来源段 ①S031：dwd_fi_mr_sap_inv_summary_di 按 spmon = @dt_month 等值取当月
+-- 取数限制条件：排除规则库 dim_rule_fi_mr_inv_loc_attr 中 inv_stage_code = 'MM07' 对应的工厂+库位
+-- ==================================================================== --
+DELETE FROM test.dwd_fi_mr_inv_stock_detail_mi
+ WHERE dt_month = @dt_month
+   AND ods_src = 'S031(SUMMARY)' ;
+
+INSERT INTO test.dwd_fi_mr_inv_stock_detail_mi
+(
+  dt_month, `year`, `month`
+, company_code, werks_code, lgort_code, material_code
+, type_src, system_src, ods_src, data_form, stock_status
+, order_type, cust_mdm_code, cust_mdm_name
+, qty, inv_bcy_amt, price_bcy_amt, price_unit, price_src, unit_code, currency_code
+, stock_dt, biz_dt, acct_src_code, acct_ma_code, waixie_caliber
+, src_bill_no, src_bill_line, is_delete, duty_user_name
+, mat_supply_mode, po_control_mode, po_freeze_period, procurement_cycle, schedule_merge_days
+, min_stock, max_stock, min_stock_days, max_stock_days
+, replenish_stock, replenish_stock_days, target_stock_days, target_stock
+, asn_billed_days, new_pr_build_frequence, moq, mpq, mat_list_status, cross_factory_status
+, load_dt
+)
+SELECT
+      CAST(@dt_month AS VARCHAR(6))                                           AS dt_month            -- 期间（参数 p_dt_month，YYYYMM；①按 spmon 等值）
+    , CAST(LEFT(@dt_month, 4) AS VARCHAR(4))                                  AS `year`              -- 年 ＝ LEFT(dt_month,4)
+    , CAST(RIGHT(@dt_month, 2) AS VARCHAR(2))                                 AS `month`             -- 月 ＝ RIGHT(dt_month,2)
+    -- 主键：公司/工厂/库位/物料 全部 summary 直取，不再经 T001K 映射
+    , CAST(COALESCE(TRIM(s.bukrs), '') AS VARCHAR(10))                         AS company_code        -- 记账公司编码（★summary.bukrs；NOT NULL 兜底）
+    , CAST(COALESCE(TRIM(s.werks), '') AS VARCHAR(4))                          AS werks_code          -- 工厂编码（★summary.werks；NOT NULL 兜底）
+    , CAST(TRIM(s.lgort) AS VARCHAR(10))                                       AS lgort_code          -- 库位编码（★summary.lgort；为空即留空，不置 VMI、不设默认库位）
+    , CAST(COALESCE(TRIM(s.matnr), '') AS VARCHAR(40))                         AS material_code       -- 物料编码（★summary.matnr；NOT NULL 兜底）
+    -- 来源段标识 / 派生常量
+    , CAST('STOCK' AS VARCHAR(10))                                            AS type_src            -- 来源段：常量 'STOCK'（① S031 段固定）
+    , CAST(CONCAT('SAP', COALESCE(TRIM(s.mandt), '')) AS VARCHAR(10))          AS system_src          -- 来源系统：CONCAT('SAP', summary.mandt) → SAP600/SAP610/SAP700/SAP800/SAP810/SAP900
+    , CAST('S031(SUMMARY)' AS VARCHAR(30))                                    AS ods_src             -- 来源表标识：常量 'S031(SUMMARY)'（一源一值：dwd_fi_mr_sap_inv_summary_di）
+    , CAST('MAT' AS VARCHAR(10))                                              AS data_form           -- 数据形态：常量 'MAT'（全表固定）
+    , CASE WHEN TRIM(s.lgort) <> '' THEN '在库' ELSE '非在库' END            AS stock_status        -- 库存状态：lgort 非空→'在库'，空→'非在库'（不作三态）
+    -- ① S031 段无来源字段，统一置空
+    , CAST(NULL AS VARCHAR(4))                                                AS order_type          -- 订单类型：① S031 无订单类型 → 留空
+    , CAST(NULL AS VARCHAR(20))                                               AS cust_mdm_code       -- 客商编码：summary 无客商列 → 留空
+    , CAST(NULL AS VARCHAR(200))                                              AS cust_mdm_name       -- 客商名称：summary 无客商 → 留空
+    -- 数量 / 金额 / 单价
+    , CAST(COALESCE(s.end_inv_qty, 0) AS DECIMAL(27,9))                        AS qty                 -- 数量：★end_inv_qty 直取（期末已算，不自算；NOT NULL 兜底 0）
+    , CAST(COALESCE(s.end_inv_amt, 0) AS DECIMAL(27,9))                        AS inv_bcy_amt         -- 库存金额（本位币）：★end_inv_amt 直取（不乘价；NOT NULL 兜底 0）
+    -- 按文档口径：end_inv_wavg_amt ÷ end_inv_qty（除零用 NULLIF 保护）
+    -- 【注】实测源表 end_inv_wavg_amt 已≈end_inv_amt÷end_inv_qty（单位价），此处严格按 PRD 再除一次，已与 user 确认
+    , CAST(s.end_inv_amt / NULLIF(s.end_inv_qty, 0) AS DECIMAL(27,9))    AS price_bcy_amt       -- 成本单价（本位币）：◐end_inv_wavg_amt ÷ end_inv_qty
+    , CAST(1 AS DECIMAL(27,9))                                                AS price_unit          -- 价格单位：①恒 1（summary 无 peinh）
+    , CAST('S031' AS VARCHAR(20))                                             AS price_src           -- 取价来源：①打标 'S031'（summary 期末均价反算）
+    , CAST(TRIM(s.basme) AS VARCHAR(3))                                       AS unit_code           -- 库存单位：★summary.basme
+    , CAST(TRIM(s.hwaer) AS VARCHAR(3))                                       AS currency_code       -- 货币：★summary.hwaer
+    -- 日期 / 科目
+    , CAST(@stock_dt AS DATE)                                                 AS stock_dt            -- 数据日期：参数派生，取 dt_month 最后一天
+    , CAST(NULL AS DATE)                                                      AS biz_dt              -- 业务日期：summary 无业务日期 → 留空
+    , CAST(NULL AS VARCHAR(20))                                               AS acct_src_code       -- 原始科目编码：① S031 段无科目列 → 置空
+    , CAST('S1403000000' AS VARCHAR(20))                                      AS acct_ma_code        -- 管报科目（库存类型）：固定 S1403000000 原材料（在库）
+    , CAST(NULL AS VARCHAR(20))                                               AS waixie_caliber      -- 外协口径：当前所有来源段均置空（暂不赋值）
+    -- ① S031 无来源字段，统一置空
+    , CAST(NULL AS VARCHAR(40))                                               AS src_bill_no         -- 来源单号：① S031 无 → 置空
+    , CAST(NULL AS VARCHAR(10))                                               AS src_bill_line       -- 来源订单行：① S031 无 → 置空
+    , CAST(NULL AS INT)                                                       AS is_delete           -- 删除标识：① S031 无 → 置空
+    , CAST(NULL AS VARCHAR(30))                                               AS duty_user_name      -- 资源工程师：① S031 无 → 置空
+    , CAST(NULL AS VARCHAR(600))                                              AS mat_supply_mode     -- 物料供货模式：① S031 无 → 置空
+    , CAST(NULL AS VARCHAR(600))                                              AS po_control_mode     -- PO管控模式：① S031 无 → 置空
+    , CAST(NULL AS INT)                                                       AS po_freeze_period    -- PO冻结期：① S031 无 → 置空
+    , CAST(NULL AS INT)                                                       AS procurement_cycle   -- 采购周期：① S031 无 → 置空
+    , CAST(NULL AS INT)                                                       AS schedule_merge_days -- 排程合并期：① S031 无 → 置空
+    , CAST(NULL AS INT)                                                       AS min_stock           -- 最小库存数量：① S031 无 → 置空
+    , CAST(NULL AS INT)                                                       AS max_stock           -- 最大库存数量：① S031 无 → 置空
+    , CAST(NULL AS INT)                                                       AS min_stock_days      -- 最小库存天数：① S031 无 → 置空
+    , CAST(NULL AS INT)                                                       AS max_stock_days      -- 最大库存天数：① S031 无 → 置空
+    , CAST(NULL AS INT)                                                       AS replenish_stock     -- 补货库存数量：① S031 无 → 置空
+    , CAST(NULL AS INT)                                                       AS replenish_stock_days -- 补货库存天数：① S031 无 → 置空
+    , CAST(NULL AS INT)                                                       AS target_stock_days   -- 目标库存天数：① S031 无 → 置空
+    , CAST(NULL AS INT)                                                       AS target_stock        -- 目标库存数量：① S031 无 → 置空
+    , CAST(NULL AS INT)                                                       AS asn_billed_days     -- ASN开单天数：① S031 无 → 置空
+    , CAST(NULL AS INT)                                                       AS new_pr_build_frequence -- 新增PR生成频次：① S031 无 → 置空
+    , CAST(NULL AS VARCHAR(600))                                              AS moq                 -- 起订量：① S031 无 → 置空
+    , CAST(NULL AS VARCHAR(600))                                              AS mpq                 -- 最小包：① S031 无 → 置空
+    , CAST(NULL AS VARCHAR(30))                                               AS mat_list_status     -- 合格部品名录状态：① S031 无 → 置空
+    , CAST(NULL AS VARCHAR(30))                                               AS cross_factory_status -- 跨工厂物料状态：① S031 无 → 置空
+    , NOW()                                                                   AS load_dt             -- 加载时间：系统生成 now()（全表同值）
+  FROM dwd.dwd_fi_mr_sap_inv_summary_di s                                       -- 生产物资在库汇总（①S031，五套统一，DUPLICATE KEY，不聚合）
+ WHERE s.spmon = @dt_month                                                      -- 增量：按分析期间 spmon 等值取数
+   AND NOT EXISTS (                                                             -- 取数限制：排除规则库中 inv_stage_code='MM07' 对应的工厂+库位
+         SELECT 1
+           FROM dim.dim_rule_fi_mr_inv_loc_attr r
+          WHERE r.inv_stage_code = 'MM07'
+            AND TRIM(r.werks_code) = TRIM(s.werks)
+            AND TRIM(COALESCE(r.lgort_code, '')) = TRIM(COALESCE(s.lgort, ''))
+       )
+;
+
+-- ==================================================================== --
+-- 来源段 ⑤ 寄售（MKOL）：ods.odss600/700/800/900_mkol（sobkz='K'；810 无 mkol 表）
+-- 取数限制：sobkz='K'；按目标期间取当期快照（lfgja=年 AND lfmon=月）；
+--           排除 VMI 供方清单 dim_rule_fi_mr_inv_vmi_supp（src_sys='SAP'，有效期内）同工厂+库位+供应商的行
+--           （该部分归 ④ VMI-SAP，保证 ④⑤ 不重不漏；注：清单当前仅维护 2900/1001，1000/9001 博世待清单补录后自动排除）
+-- 取价：MBEWH 先 verpr 后 stprs、两价都缺→0；单位取物料大表 MEINS；币种取 T001.waers；公司取 T001K.bukrs
+-- 管报科目：S1403900002 供应商寄售；外协口径：置空
+-- ==================================================================== --
+DELETE FROM test.dwd_fi_mr_inv_stock_detail_mi
+ WHERE dt_month = @dt_month
+   AND ods_src = 'MKOL' ;
+
+INSERT INTO test.dwd_fi_mr_inv_stock_detail_mi
+(
+  dt_month, `year`, `month`
+, company_code, werks_code, lgort_code, material_code
+, type_src, system_src, ods_src, data_form, stock_status
+, order_type, cust_mdm_code, cust_mdm_name
+, qty, inv_bcy_amt, price_bcy_amt, price_unit, price_src, unit_code, currency_code
+, stock_dt, biz_dt, acct_src_code, acct_ma_code, waixie_caliber
+, src_bill_no, src_bill_line, is_delete, duty_user_name
+, mat_supply_mode, po_control_mode, po_freeze_period, procurement_cycle, schedule_merge_days
+, min_stock, max_stock, min_stock_days, max_stock_days
+, replenish_stock, replenish_stock_days, target_stock_days, target_stock
+, asn_billed_days, new_pr_build_frequence, moq, mpq, mat_list_status, cross_factory_status
+, load_dt
+)
+SELECT
+      CAST(@dt_month AS VARCHAR(6))                                           AS dt_month            -- 期间（参数 p_dt_month，YYYYMM）
+    , CAST(LEFT(@dt_month, 4) AS VARCHAR(4))                                  AS `year`              -- 年 ＝ LEFT(dt_month,4)
+    , CAST(RIGHT(@dt_month, 2) AS VARCHAR(2))                                 AS `month`             -- 月 ＝ RIGHT(dt_month,2)
+    , CAST(COALESCE(TRIM(k.bukrs), '') AS VARCHAR(10))                         AS company_code        -- 记账公司编码（◐T001K.bukrs，BWKEY=MKOL.werks AND MANDT）
+    , CAST(COALESCE(TRIM(b.werks), '') AS VARCHAR(4))                          AS werks_code          -- 工厂编码（★MKOL.werks）
+    , CAST(TRIM(COALESCE(b.lgort, '')) AS VARCHAR(10))                         AS lgort_code          -- 库位编码（★MKOL.lgort；空则留空）
+    , CAST(COALESCE(TRIM(b.matnr), '') AS VARCHAR(40))                         AS material_code       -- 物料编码（★MKOL.matnr）
+    , CAST('STOCK' AS VARCHAR(10))                                            AS type_src            -- 来源段：常量 'STOCK'（⑤段固定）
+    , CAST(CONCAT('SAP', COALESCE(TRIM(b.mandt), '')) AS VARCHAR(10))          AS system_src          -- 来源系统：CONCAT('SAP', mandt) → SAP600/SAP700/SAP800/SAP900
+    , CAST('MKOL' AS VARCHAR(30))                                             AS ods_src             -- 来源表标识：常量 'MKOL'（一源一值）
+    , CAST('MAT' AS VARCHAR(10))                                              AS data_form           -- 数据形态：常量 'MAT'
+    , CASE WHEN TRIM(COALESCE(b.lgort, '')) <> '' THEN '在库' ELSE '非在库' END AS stock_status      -- 库存状态：lgort 非空→在库，空→非在库
+    , CAST(NULL AS VARCHAR(4))                                                AS order_type          -- 订单类型：⑤ 无 → 留空
+    , CAST(COALESCE(TRIM(b.lifnr), '') AS VARCHAR(20))                         AS cust_mdm_code       -- 客商编码：★MKOL.lifnr（供应商；VMI 供方已在 WHERE 排除）
+    , CAST(sup.supplier_name AS VARCHAR(200))                                 AS cust_mdm_name       -- 客商名称：◐按 lifnr 关联 dw.dim_supplier_base_info_dd 取 supplier_name
+    , CAST(COALESCE(b.qty, 0) AS DECIMAL(27,9))                                AS qty                 -- 数量：★MKOL.slabs（sobkz='K'）
+    , CAST(COALESCE(b.qty, 0) * (CASE WHEN COALESCE(mb.verpr, 0) <> 0 THEN mb.verpr
+                                       WHEN COALESCE(mb.stprs, 0) <> 0 THEN mb.stprs
+                                       ELSE 0 END) AS DECIMAL(27,9))          AS inv_bcy_amt         -- 库存金额：◐数量×MBEWH 单价
+    , CAST(CASE WHEN COALESCE(mb.verpr, 0) <> 0 THEN mb.verpr
+                WHEN COALESCE(mb.stprs, 0) <> 0 THEN mb.stprs
+                ELSE 0 END AS DECIMAL(27,9))                                  AS price_bcy_amt       -- 成本单价：◐MBEWH 先 verpr 后 stprs，两价都缺→0
+    , CAST(COALESCE(NULLIF(mb.peinh, 0), 1) AS DECIMAL(27,9))                  AS price_unit          -- 价格单位：◐随 MBEWH.peinh
+    , CASE WHEN COALESCE(mb.verpr, 0) <> 0 THEN 'MBEWH-verpr'
+           WHEN COALESCE(mb.stprs, 0) <> 0 THEN 'MBEWH-stprs'
+           ELSE NULL END                                                      AS price_src           -- 取价来源：取 verpr 标 MBEWH-verpr / 取 stprs 标 MBEWH-stprs / 都缺→空
+    , CAST(mat.base_unit_measure_mdg_code AS VARCHAR(3))                       AS unit_code           -- 库存单位：◐物料大表 MEINS（MKOL 无单位列）
+    , CAST(TRIM(c.waers) AS VARCHAR(3))                                        AS currency_code       -- 货币：◐T001.waers（BUKRS=company_code AND MANDT）
+    , CAST(@stock_dt AS DATE)                                                 AS stock_dt            -- 数据日期：参数派生，取 dt_month 最后一天
+    , CAST(NULL AS DATE)                                                      AS biz_dt              -- 业务日期：⑤ 无 → 留空
+    , CAST(NULL AS VARCHAR(20))                                               AS acct_src_code       -- 原始科目编码：⑤ 无科目列 → 置空
+    , CAST('S1403900002' AS VARCHAR(20))                                      AS acct_ma_code        -- 管报科目：S1403900002 供应商寄售
+    , CAST(NULL AS VARCHAR(20))                                               AS waixie_caliber      -- 外协口径：⑤ 当前置空（后续新增外协来源后按段赋口径）
+    , CAST(NULL AS VARCHAR(40))                                               AS src_bill_no         -- 来源单号：⑤ 无 → 置空
+    , CAST(NULL AS VARCHAR(10))                                               AS src_bill_line       -- 来源订单行：⑤ 无 → 置空
+    -- —— 以下 21 个字段 ⑤ 段无来源，统一置空 ——
+    , CAST(NULL AS INT)                                                       AS is_delete
+    , CAST(NULL AS VARCHAR(30))                                               AS duty_user_name
+    , CAST(NULL AS VARCHAR(600))                                              AS mat_supply_mode
+    , CAST(NULL AS VARCHAR(600))                                              AS po_control_mode
+    , CAST(NULL AS INT)                                                       AS po_freeze_period
+    , CAST(NULL AS INT)                                                       AS procurement_cycle
+    , CAST(NULL AS INT)                                                       AS schedule_merge_days
+    , CAST(NULL AS INT)                                                       AS min_stock
+    , CAST(NULL AS INT)                                                       AS max_stock
+    , CAST(NULL AS INT)                                                       AS min_stock_days
+    , CAST(NULL AS INT)                                                       AS max_stock_days
+    , CAST(NULL AS INT)                                                       AS replenish_stock
+    , CAST(NULL AS INT)                                                       AS replenish_stock_days
+    , CAST(NULL AS INT)                                                       AS target_stock_days
+    , CAST(NULL AS INT)                                                       AS target_stock
+    , CAST(NULL AS INT)                                                       AS asn_billed_days
+    , CAST(NULL AS INT)                                                       AS new_pr_build_frequence
+    , CAST(NULL AS VARCHAR(600))                                              AS moq
+    , CAST(NULL AS VARCHAR(600))                                              AS mpq
+    , CAST(NULL AS VARCHAR(30))                                               AS mat_list_status
+    , CAST(NULL AS VARCHAR(30))                                               AS cross_factory_status
+    , NOW()                                                                   AS load_dt             -- 加载时间：系统生成 now()（全表同值）
+  FROM (
+        -- ⑤ 四套 union：600/700/800/900（810 无 mkol 表）；按目标期间取当期快照
+        SELECT '600' AS sys_no, m.mandt, m.werks, m.lgort, m.matnr, m.lifnr, m.slabs AS qty
+          FROM ods.odss600_mkol m
+         WHERE m.sobkz = 'K'
+           AND m.lfgja = CAST(LEFT(@dt_month, 4) AS INT)
+           AND m.lfmon = CAST(RIGHT(@dt_month, 2) AS INT)
+           AND NOT EXISTS (
+                 SELECT 1
+                   FROM dim.dim_rule_fi_mr_inv_vmi_supp v
+                  WHERE v.src_sys = 'SAP'
+                    AND TRIM(v.werks) = TRIM(m.werks)
+                    AND TRIM(v.lgort) = TRIM(m.lgort)
+                    AND LPAD(TRIM(v.supplier_code), 10, '0') = TRIM(m.lifnr)   -- 规则库供方码未补零（如 16786），源表 lifnr 为 10 位补零 → LPAD 后等值
+                    AND (v.start_dt IS NULL OR v.start_dt <= @dt_month)
+                    AND (v.end_dt IS NULL OR v.end_dt >= @dt_month)
+               )
+        UNION ALL
+        SELECT '700' AS sys_no, m.mandt, m.werks, m.lgort, m.matnr, m.lifnr, m.slabs AS qty
+          FROM ods.odss700_mkol m
+         WHERE m.sobkz = 'K'
+           AND m.lfgja = CAST(LEFT(@dt_month, 4) AS INT)
+           AND m.lfmon = CAST(RIGHT(@dt_month, 2) AS INT)
+           AND NOT EXISTS (
+                 SELECT 1
+                   FROM dim.dim_rule_fi_mr_inv_vmi_supp v
+                  WHERE v.src_sys = 'SAP'
+                    AND TRIM(v.werks) = TRIM(m.werks)
+                    AND TRIM(v.lgort) = TRIM(m.lgort)
+                    AND LPAD(TRIM(v.supplier_code), 10, '0') = TRIM(m.lifnr)   -- 规则库供方码未补零（如 16786），源表 lifnr 为 10 位补零 → LPAD 后等值
+                    AND (v.start_dt IS NULL OR v.start_dt <= @dt_month)
+                    AND (v.end_dt IS NULL OR v.end_dt >= @dt_month)
+               )
+        UNION ALL
+        SELECT '800' AS sys_no, m.mandt, m.werks, m.lgort, m.matnr, m.lifnr, m.slabs AS qty
+          FROM ods.odss800_mkol m
+         WHERE m.sobkz = 'K'
+           AND m.lfgja = CAST(LEFT(@dt_month, 4) AS INT)
+           AND m.lfmon = CAST(RIGHT(@dt_month, 2) AS INT)
+           AND NOT EXISTS (
+                 SELECT 1
+                   FROM dim.dim_rule_fi_mr_inv_vmi_supp v
+                  WHERE v.src_sys = 'SAP'
+                    AND TRIM(v.werks) = TRIM(m.werks)
+                    AND TRIM(v.lgort) = TRIM(m.lgort)
+                    AND LPAD(TRIM(v.supplier_code), 10, '0') = TRIM(m.lifnr)   -- 规则库供方码未补零（如 16786），源表 lifnr 为 10 位补零 → LPAD 后等值
+                    AND (v.start_dt IS NULL OR v.start_dt <= @dt_month)
+                    AND (v.end_dt IS NULL OR v.end_dt >= @dt_month)
+               )
+        UNION ALL
+        SELECT '900' AS sys_no, m.mandt, m.werks, m.lgort, m.matnr, m.lifnr, m.slabs AS qty
+          FROM ods.odss900_mkol m
+         WHERE m.sobkz = 'K'
+           AND m.lfgja = CAST(LEFT(@dt_month, 4) AS INT)
+           AND m.lfmon = CAST(RIGHT(@dt_month, 2) AS INT)
+           AND NOT EXISTS (
+                 SELECT 1
+                   FROM dim.dim_rule_fi_mr_inv_vmi_supp v
+                  WHERE v.src_sys = 'SAP'
+                    AND TRIM(v.werks) = TRIM(m.werks)
+                    AND TRIM(v.lgort) = TRIM(m.lgort)
+                    AND LPAD(TRIM(v.supplier_code), 10, '0') = TRIM(m.lifnr)   -- 规则库供方码未补零（如 16786），源表 lifnr 为 10 位补零 → LPAD 后等值
+                    AND (v.start_dt IS NULL OR v.start_dt <= @dt_month)
+                    AND (v.end_dt IS NULL OR v.end_dt >= @dt_month)
+               )
+       ) b
+  -- MBEWH 取价：按账套 union（600/700/800/900），取目标期间当期，同 matnr+bwkey 多行取 bwtar 为空者优先
+  LEFT JOIN (
+        SELECT mandt, matnr, bwkey, verpr, stprs, peinh
+          FROM (
+                SELECT mandt, matnr, bwkey, verpr, stprs, peinh
+                     , ROW_NUMBER() OVER (
+                         PARTITION BY mandt, matnr, bwkey
+                         ORDER BY CASE WHEN TRIM(COALESCE(bwtar, '')) = '' THEN 0 ELSE 1 END) AS rn
+                  FROM (
+                        SELECT mandt, matnr, bwkey, bwtar, verpr, stprs, peinh FROM ods.odss600_mbewh
+                         WHERE lfgja = CAST(LEFT(@dt_month, 4) AS INT) AND lfmon = CAST(RIGHT(@dt_month, 2) AS INT)
+                        UNION ALL
+                        SELECT mandt, matnr, bwkey, bwtar, verpr, stprs, peinh FROM ods.odss700_mbewh
+                         WHERE lfgja = CAST(LEFT(@dt_month, 4) AS INT) AND lfmon = CAST(RIGHT(@dt_month, 2) AS INT)
+                        UNION ALL
+                        SELECT mandt, matnr, bwkey, bwtar, verpr, stprs, peinh FROM ods.odss800_mbewh
+                         WHERE lfgja = CAST(LEFT(@dt_month, 4) AS INT) AND lfmon = CAST(RIGHT(@dt_month, 2) AS INT)
+                        UNION ALL
+                        SELECT mandt, matnr, bwkey, bwtar, verpr, stprs, peinh FROM ods.odss900_mbewh
+                         WHERE lfgja = CAST(LEFT(@dt_month, 4) AS INT) AND lfmon = CAST(RIGHT(@dt_month, 2) AS INT)
+                       ) u
+               ) t
+         WHERE rn = 1
+       ) mb
+    ON mb.mandt = b.mandt AND mb.matnr = b.matnr AND mb.bwkey = b.werks
+  -- 工厂 → 记账公司（T001K；810_t001k 为空表不参与）
+  LEFT JOIN (
+        SELECT mandt, bwkey, bukrs FROM ods.odss600_t001k
+        UNION ALL SELECT mandt, bwkey, bukrs FROM ods.odss700_t001k
+        UNION ALL SELECT mandt, bwkey, bukrs FROM ods.odss800_t001k
+        UNION ALL SELECT mandt, bwkey, bukrs FROM ods.odss900_t001k
+       ) k
+    ON k.mandt = b.mandt AND k.bwkey = b.werks
+  -- 公司 → 本位币（T001）
+  LEFT JOIN (
+        SELECT mandt, bukrs, waers FROM ods.odss600_t001
+        UNION ALL SELECT mandt, bukrs, waers FROM ods.odss700_t001
+        UNION ALL SELECT mandt, bukrs, waers FROM ods.odss800_t001
+        UNION ALL SELECT mandt, bukrs, waers FROM ods.odss900_t001
+       ) c
+    ON c.mandt = b.mandt AND c.bukrs = k.bukrs
+  LEFT JOIN dim.dim_fi_mr_material_dd mat ON mat.material_code = b.matnr
+  LEFT JOIN dw.dim_supplier_base_info_dd sup ON sup.supplier_code = b.lifnr
+;
+
+-- ==================================================================== --
+-- 来源段 ⑥ 带料外协（MSLB）：ods.odss600/700/800/810/900_mslb（sobkz='O'）
+-- 取数限制：sobkz='O'（外协特殊库存）；按目标期间取当期快照（lfgja=年 AND lfmon=月）
+--           实测：600 35,282 行 / 700 148 行 / 800 49,332 行均为 'O'；810 511,985 行 sobkz='1'（非 'O'，过滤后 0 行）；900 空表
+-- 取数限制：在用状态筛选待确认（A-15）
+-- 取价：MBEWH 先 verpr 后 stprs、两价都缺→0；单位取物料大表 MEINS；币种取 T001.waers；公司取 T001K.bukrs
+-- 管报科目：S1403900003 带料外协；原始科目：1403020000 发出材料（本段固定）
+-- ==================================================================== --
+DELETE FROM test.dwd_fi_mr_inv_stock_detail_mi
+ WHERE dt_month = @dt_month
+   AND ods_src = 'MSLB' ;
+
+INSERT INTO test.dwd_fi_mr_inv_stock_detail_mi
+(
+  dt_month, `year`, `month`
+, company_code, werks_code, lgort_code, material_code
+, type_src, system_src, ods_src, data_form, stock_status
+, order_type, cust_mdm_code, cust_mdm_name
+, qty, inv_bcy_amt, price_bcy_amt, price_unit, price_src, unit_code, currency_code
+, stock_dt, biz_dt, acct_src_code, acct_ma_code, waixie_caliber
+, src_bill_no, src_bill_line, is_delete, duty_user_name
+, mat_supply_mode, po_control_mode, po_freeze_period, procurement_cycle, schedule_merge_days
+, min_stock, max_stock, min_stock_days, max_stock_days
+, replenish_stock, replenish_stock_days, target_stock_days, target_stock
+, asn_billed_days, new_pr_build_frequence, moq, mpq, mat_list_status, cross_factory_status
+, load_dt
+)
+SELECT
+      CAST(@dt_month AS VARCHAR(6))                                           AS dt_month            -- 期间（参数 p_dt_month，YYYYMM）
+    , CAST(LEFT(@dt_month, 4) AS VARCHAR(4))                                  AS `year`              -- 年 ＝ LEFT(dt_month,4)
+    , CAST(RIGHT(@dt_month, 2) AS VARCHAR(2))                                 AS `month`             -- 月 ＝ RIGHT(dt_month,2)
+    , CAST(COALESCE(TRIM(k.bukrs), '') AS VARCHAR(10))                         AS company_code        -- 记账公司编码（◐T001K.bukrs，BWKEY=MSLB.werks AND MANDT）
+    , CAST(COALESCE(TRIM(b.werks), '') AS VARCHAR(4))                          AS werks_code          -- 工厂编码（★MSLB.werks）
+    , CAST('' AS VARCHAR(10))                                                 AS lgort_code          -- 库位编码：⑥ MSLB 无 lgort 列 → 留空（判非在库）
+    , CAST(COALESCE(TRIM(b.matnr), '') AS VARCHAR(40))                         AS material_code       -- 物料编码（★MSLB.matnr）
+    , CAST('STOCK' AS VARCHAR(10))                                            AS type_src            -- 来源段：常量 'STOCK'（⑥段固定）
+    , CAST(CONCAT('SAP', COALESCE(TRIM(b.mandt), '')) AS VARCHAR(10))          AS system_src          -- 来源系统：CONCAT('SAP', mandt) → SAP600/SAP700/SAP800/SAP810/SAP900
+    , CAST('MSLB' AS VARCHAR(30))                                             AS ods_src             -- 来源表标识：常量 'MSLB'（一源一值）
+    , CAST('MAT' AS VARCHAR(10))                                              AS data_form           -- 数据形态：常量 'MAT'
+    , CAST('非在库' AS VARCHAR(20))                                           AS stock_status        -- 库存状态：无库位 → 非在库
+    , CAST(NULL AS VARCHAR(4))                                                AS order_type          -- 订单类型：⑥ 无 → 留空
+    , CAST(COALESCE(TRIM(b.lifnr), '') AS VARCHAR(20))                         AS cust_mdm_code       -- 客商编码：★MSLB.lifnr（外协厂）
+    , CAST(sup.supplier_name AS VARCHAR(200))                                 AS cust_mdm_name       -- 客商名称：◐按 lifnr 关联 dw.dim_supplier_base_info_dd 取 supplier_name
+    , CAST(COALESCE(b.qty, 0) AS DECIMAL(27,9))                                AS qty                 -- 数量：★MSLB.lblab（非限制使用、估价的库存）
+    , CAST(COALESCE(b.qty, 0) * (CASE WHEN COALESCE(mb.verpr, 0) <> 0 THEN mb.verpr
+                                       WHEN COALESCE(mb.stprs, 0) <> 0 THEN mb.stprs
+                                       ELSE 0 END) AS DECIMAL(27,9))          AS inv_bcy_amt         -- 库存金额：◐数量×MBEWH 单价
+    , CAST(CASE WHEN COALESCE(mb.verpr, 0) <> 0 THEN mb.verpr
+                WHEN COALESCE(mb.stprs, 0) <> 0 THEN mb.stprs
+                ELSE 0 END AS DECIMAL(27,9))                                  AS price_bcy_amt       -- 成本单价：◐MBEWH 先 verpr 后 stprs，两价都缺→0
+    , CAST(COALESCE(NULLIF(mb.peinh, 0), 1) AS DECIMAL(27,9))                  AS price_unit          -- 价格单位：◐随 MBEWH.peinh
+    , CASE WHEN COALESCE(mb.verpr, 0) <> 0 THEN 'MBEWH-verpr'
+           WHEN COALESCE(mb.stprs, 0) <> 0 THEN 'MBEWH-stprs'
+           ELSE NULL END                                                      AS price_src           -- 取价来源：取 verpr 标 MBEWH-verpr / 取 stprs 标 MBEWH-stprs / 都缺→空
+    , CAST(mat.base_unit_measure_mdg_code AS VARCHAR(3))                       AS unit_code           -- 库存单位：◐物料大表 MEINS（MSLB 无 meins 列）
+    , CAST(TRIM(c.waers) AS VARCHAR(3))                                        AS currency_code       -- 货币：◐T001.waers（BUKRS=company_code AND MANDT）
+    , CAST(@stock_dt AS DATE)                                                 AS stock_dt            -- 数据日期：参数派生，取 dt_month 最后一天
+    , CAST(NULL AS DATE)                                                      AS biz_dt              -- 业务日期：⑥ 无 → 留空
+    , CAST('1403020000' AS VARCHAR(20))                                       AS acct_src_code       -- 原始科目编码：⑥段固定 1403020000 发出材料
+    , CAST('S1403900003' AS VARCHAR(20))                                      AS acct_ma_code        -- 管报科目：S1403900003 带料外协
+    , CAST(NULL AS VARCHAR(20))                                               AS waixie_caliber      -- 外协口径：⑥ 当前置空（后续新增外协来源后按段赋口径）
+    , CAST(NULL AS VARCHAR(40))                                               AS src_bill_no         -- 来源单号：⑥ 无 → 置空
+    , CAST(NULL AS VARCHAR(10))                                               AS src_bill_line       -- 来源订单行：⑥ 无 → 置空
+    -- —— 以下 21 个字段 ⑥ 段无来源，统一置空 ——
+    , CAST(NULL AS INT)                                                       AS is_delete
+    , CAST(NULL AS VARCHAR(30))                                               AS duty_user_name
+    , CAST(NULL AS VARCHAR(600))                                              AS mat_supply_mode
+    , CAST(NULL AS VARCHAR(600))                                              AS po_control_mode
+    , CAST(NULL AS INT)                                                       AS po_freeze_period
+    , CAST(NULL AS INT)                                                       AS procurement_cycle
+    , CAST(NULL AS INT)                                                       AS schedule_merge_days
+    , CAST(NULL AS INT)                                                       AS min_stock
+    , CAST(NULL AS INT)                                                       AS max_stock
+    , CAST(NULL AS INT)                                                       AS min_stock_days
+    , CAST(NULL AS INT)                                                       AS max_stock_days
+    , CAST(NULL AS INT)                                                       AS replenish_stock
+    , CAST(NULL AS INT)                                                       AS replenish_stock_days
+    , CAST(NULL AS INT)                                                       AS target_stock_days
+    , CAST(NULL AS INT)                                                       AS target_stock
+    , CAST(NULL AS INT)                                                       AS asn_billed_days
+    , CAST(NULL AS INT)                                                       AS new_pr_build_frequence
+    , CAST(NULL AS VARCHAR(600))                                              AS moq
+    , CAST(NULL AS VARCHAR(600))                                              AS mpq
+    , CAST(NULL AS VARCHAR(30))                                               AS mat_list_status
+    , CAST(NULL AS VARCHAR(30))                                               AS cross_factory_status
+    , NOW()                                                                   AS load_dt             -- 加载时间：系统生成 now()（全表同值）
+  FROM (
+        -- ⑥ 五套 union：600/700/800/810/900；按目标期间取当期快照；810 实测无 'O' 行、900 空表
+        SELECT '600' AS sys_no, m.mandt, m.werks, m.matnr, m.lifnr, m.lblab AS qty
+          FROM ods.odss600_mslb m
+         WHERE m.sobkz = 'O'
+           AND m.lfgja = CAST(LEFT(@dt_month, 4) AS INT)
+           AND m.lfmon = CAST(RIGHT(@dt_month, 2) AS INT)
+        UNION ALL
+        SELECT '700' AS sys_no, m.mandt, m.werks, m.matnr, m.lifnr, m.lblab AS qty
+          FROM ods.odss700_mslb m
+         WHERE m.sobkz = 'O'
+           AND m.lfgja = CAST(LEFT(@dt_month, 4) AS INT)
+           AND m.lfmon = CAST(RIGHT(@dt_month, 2) AS INT)
+        UNION ALL
+        SELECT '800' AS sys_no, m.mandt, m.werks, m.matnr, m.lifnr, m.lblab AS qty
+          FROM ods.odss800_mslb m
+         WHERE m.sobkz = 'O'
+           AND m.lfgja = CAST(LEFT(@dt_month, 4) AS INT)
+           AND m.lfmon = CAST(RIGHT(@dt_month, 2) AS INT)
+        UNION ALL
+        SELECT '810' AS sys_no, m.mandt, m.werks, m.matnr, m.lifnr, m.lblab AS qty
+          FROM ods.odss810_mslb m
+         WHERE m.sobkz = 'O'
+           AND m.lfgja = CAST(LEFT(@dt_month, 4) AS INT)
+           AND m.lfmon = CAST(RIGHT(@dt_month, 2) AS INT)
+        UNION ALL
+        SELECT '900' AS sys_no, m.mandt, m.werks, m.matnr, m.lifnr, m.lblab AS qty
+          FROM ods.odss900_mslb m
+         WHERE m.sobkz = 'O'
+           AND m.lfgja = CAST(LEFT(@dt_month, 4) AS INT)
+           AND m.lfmon = CAST(RIGHT(@dt_month, 2) AS INT)
+       ) b
+  -- MBEWH 取价：按账套 union（600/700/800/810/900），取目标期间当期，同 matnr+bwkey 多行取 bwtar 为空者优先
+  LEFT JOIN (
+        SELECT mandt, matnr, bwkey, verpr, stprs, peinh
+          FROM (
+                SELECT mandt, matnr, bwkey, verpr, stprs, peinh
+                     , ROW_NUMBER() OVER (
+                         PARTITION BY mandt, matnr, bwkey
+                         ORDER BY CASE WHEN TRIM(COALESCE(bwtar, '')) = '' THEN 0 ELSE 1 END) AS rn
+                  FROM (
+                        SELECT mandt, matnr, bwkey, bwtar, verpr, stprs, peinh FROM ods.odss600_mbewh
+                         WHERE lfgja = CAST(LEFT(@dt_month, 4) AS INT) AND lfmon = CAST(RIGHT(@dt_month, 2) AS INT)
+                        UNION ALL
+                        SELECT mandt, matnr, bwkey, bwtar, verpr, stprs, peinh FROM ods.odss700_mbewh
+                         WHERE lfgja = CAST(LEFT(@dt_month, 4) AS INT) AND lfmon = CAST(RIGHT(@dt_month, 2) AS INT)
+                        UNION ALL
+                        SELECT mandt, matnr, bwkey, bwtar, verpr, stprs, peinh FROM ods.odss800_mbewh
+                         WHERE lfgja = CAST(LEFT(@dt_month, 4) AS INT) AND lfmon = CAST(RIGHT(@dt_month, 2) AS INT)
+                        UNION ALL
+                        SELECT mandt, matnr, bwkey, bwtar, verpr, stprs, peinh FROM ods.odss810_mbewh
+                         WHERE lfgja = CAST(LEFT(@dt_month, 4) AS INT) AND lfmon = CAST(RIGHT(@dt_month, 2) AS INT)
+                        UNION ALL
+                        SELECT mandt, matnr, bwkey, bwtar, verpr, stprs, peinh FROM ods.odss900_mbewh
+                         WHERE lfgja = CAST(LEFT(@dt_month, 4) AS INT) AND lfmon = CAST(RIGHT(@dt_month, 2) AS INT)
+                       ) u
+               ) t
+         WHERE rn = 1
+       ) mb
+    ON mb.mandt = b.mandt AND mb.matnr = b.matnr AND mb.bwkey = b.werks
+  -- 工厂 → 记账公司（T001K；810_t001k 为空表，810 行已被 sobkz 过滤，不参与）
+  LEFT JOIN (
+        SELECT mandt, bwkey, bukrs FROM ods.odss600_t001k
+        UNION ALL SELECT mandt, bwkey, bukrs FROM ods.odss700_t001k
+        UNION ALL SELECT mandt, bwkey, bukrs FROM ods.odss800_t001k
+        UNION ALL SELECT mandt, bwkey, bukrs FROM ods.odss900_t001k
+       ) k
+    ON k.mandt = b.mandt AND k.bwkey = b.werks
+  -- 公司 → 本位币（T001）
+  LEFT JOIN (
+        SELECT mandt, bukrs, waers FROM ods.odss600_t001
+        UNION ALL SELECT mandt, bukrs, waers FROM ods.odss700_t001
+        UNION ALL SELECT mandt, bukrs, waers FROM ods.odss800_t001
+        UNION ALL SELECT mandt, bukrs, waers FROM ods.odss900_t001
+       ) c
+    ON c.mandt = b.mandt AND c.bukrs = k.bukrs
+  LEFT JOIN dim.dim_fi_mr_material_dd mat ON mat.material_code = b.matnr
+  LEFT JOIN dw.dim_supplier_base_info_dd sup ON sup.supplier_code = b.lifnr
+;
+
+
+-- ==================================================================== --
+-- 来源段 ⑦ 发出在途（ZRSD033 交货未开票）：odss600_ztso04 / odss700_ztsd033 / odss800_ztsd033n / odss900_ztsd033
+-- 取数限制：开票状态 ≠ 'C'（未开票；700/800/900 列 fkstk，600 列 fksta）；未开票数量 > 0 才入段
+--           ⑦期末未结转余额，不按 erdat_f 截月；810 无表
+-- 数量：700/800/900 = wkpsl（未开票数量）；600 表无 wkpsl，按同义列替代 = lfimg - fkimg（已交货 - 已开票，待源端确认）
+-- 取价：MBEWH 先 verpr 后 stprs、两价都缺→0；单位取物料大表 MEINS；币种取 T001.waers；公司取 T001K.bukrs
+-- 客户：600 = odss600_ztso04.kunag（售达方）；700/800/900 = kunnr；名称按账套关联 KNA1.name1（800 kunnr 疑字段错位，匹配率低）
+-- 管报科目：S1403020000 发出材料；原始科目：1402020000 物资采购-在途（本段固定）
+-- ==================================================================== --
+DELETE FROM test.dwd_fi_mr_inv_stock_detail_mi
+ WHERE dt_month = @dt_month
+   AND ods_src = 'ZRSD033' ;
+
+INSERT INTO test.dwd_fi_mr_inv_stock_detail_mi
+(
+  dt_month, `year`, `month`
+, company_code, werks_code, lgort_code, material_code
+, type_src, system_src, ods_src, data_form, stock_status
+, order_type, cust_mdm_code, cust_mdm_name
+, qty, inv_bcy_amt, price_bcy_amt, price_unit, price_src, unit_code, currency_code
+, stock_dt, biz_dt, acct_src_code, acct_ma_code, waixie_caliber
+, src_bill_no, src_bill_line, is_delete, duty_user_name
+, mat_supply_mode, po_control_mode, po_freeze_period, procurement_cycle, schedule_merge_days
+, min_stock, max_stock, min_stock_days, max_stock_days
+, replenish_stock, replenish_stock_days, target_stock_days, target_stock
+, asn_billed_days, new_pr_build_frequence, moq, mpq, mat_list_status, cross_factory_status
+, load_dt
+)
+SELECT
+      CAST(@dt_month AS VARCHAR(6))                                           AS dt_month            -- 期间（参数 p_dt_month，YYYYMM）
+    , CAST(LEFT(@dt_month, 4) AS VARCHAR(4))                                  AS `year`              -- 年 ＝ LEFT(dt_month,4)
+    , CAST(RIGHT(@dt_month, 2) AS VARCHAR(2))                                 AS `month`             -- 月 ＝ RIGHT(dt_month,2)
+    , CAST(COALESCE(TRIM(k.bukrs), '') AS VARCHAR(10))                         AS company_code        -- 记账公司编码（◐T001K.bukrs，BWKEY=ZRSD033.werks AND MANDT）
+    , CAST(COALESCE(TRIM(b.werks), '') AS VARCHAR(4))                          AS werks_code          -- 工厂编码（★ZRSD033.werks）
+    , CAST('' AS VARCHAR(10))                                                 AS lgort_code          -- 库位编码：⑦ 无库位要素 → 留空（判非在库）
+    , CAST(COALESCE(TRIM(b.matnr), '') AS VARCHAR(40))                         AS material_code       -- 物料编码（★ZRSD033.matnr）
+    , CAST('STOCK' AS VARCHAR(10))                                            AS type_src            -- 来源段：常量 'STOCK'（在途两态同归 STOCK，靠 stock_status+ods_src 区分）
+    , CAST(CONCAT('SAP', COALESCE(TRIM(b.mandt), '')) AS VARCHAR(10))          AS system_src          -- 来源系统：CONCAT('SAP', mandt) → SAP600/SAP700/SAP800/SAP900
+    , CAST('ZRSD033' AS VARCHAR(30))                                          AS ods_src             -- 来源表标识：常量 'ZRSD033'（一源一值：发出在途）
+    , CAST('MAT' AS VARCHAR(10))                                              AS data_form           -- 数据形态：常量 'MAT'
+    , CAST('非在库' AS VARCHAR(20))                                           AS stock_status        -- 库存状态：无库位 → 非在库
+    , CAST(b.order_type AS VARCHAR(4))                                        AS order_type          -- 订单类型：★700/900 取 auart；600/800 无 → 留空
+    , CAST(COALESCE(TRIM(b.cust_code), '') AS VARCHAR(20))                     AS cust_mdm_code       -- 客商编码：★600 取 kunag（售达方）/ 700/800/900 取 kunnr（客户编码）
+    , CAST(kn.name1 AS VARCHAR(200))                                          AS cust_mdm_name       -- 客商名称：◐按客户编码关联对应账套 KNA1 取 name1
+    , CAST(COALESCE(b.qty, 0) AS DECIMAL(27,9))                                AS qty                 -- 数量：★wkpsl（未开票数量）；600 = lfimg - fkimg
+    , CAST(COALESCE(b.qty, 0) * (CASE WHEN COALESCE(mb.verpr, 0) <> 0 THEN mb.verpr
+                                       WHEN COALESCE(mb.stprs, 0) <> 0 THEN mb.stprs
+                                       ELSE 0 END) AS DECIMAL(27,9))          AS inv_bcy_amt         -- 库存金额：◐数量×MBEWH 单价
+    , CAST(CASE WHEN COALESCE(mb.verpr, 0) <> 0 THEN mb.verpr
+                WHEN COALESCE(mb.stprs, 0) <> 0 THEN mb.stprs
+                ELSE 0 END AS DECIMAL(27,9))                                  AS price_bcy_amt       -- 成本单价：◐MBEWH 先 verpr 后 stprs，两价都缺→0
+    , CAST(COALESCE(NULLIF(mb.peinh, 0), 1) AS DECIMAL(27,9))                  AS price_unit          -- 价格单位：◐随 MBEWH.peinh
+    , CASE WHEN COALESCE(mb.verpr, 0) <> 0 THEN 'MBEWH-verpr'
+           WHEN COALESCE(mb.stprs, 0) <> 0 THEN 'MBEWH-stprs'
+           ELSE NULL END                                                      AS price_src           -- 取价来源：取 verpr 标 MBEWH-verpr / 取 stprs 标 MBEWH-stprs / 都缺→空
+    , CAST(mat.base_unit_measure_mdg_code AS VARCHAR(3))                       AS unit_code           -- 库存单位：◐物料大表 MEINS
+    , CAST(TRIM(c.waers) AS VARCHAR(3))                                        AS currency_code       -- 货币：◐T001.waers（BUKRS=company_code AND MANDT）
+    , CAST(@stock_dt AS DATE)                                                 AS stock_dt            -- 数据日期：参数派生，取 dt_month 最后一天
+    , b.biz_dt                                                                AS biz_dt              -- 业务日期：★erdat_f 发货过账日期（600 取 erdat）
+    , CAST('1402020000' AS VARCHAR(20))                                       AS acct_src_code       -- 原始科目编码：⑦段固定 1402020000 物资采购-在途
+    , CAST('S1403020000' AS VARCHAR(20))                                      AS acct_ma_code        -- 管报科目：S1403020000 发出材料（发出在途）
+    , CAST(NULL AS VARCHAR(20))                                               AS waixie_caliber      -- 外协口径：⑦ 当前置空（后续新增外协来源后按段赋口径）
+    , CAST(TRIM(b.bill_no) AS VARCHAR(40))                                     AS src_bill_no         -- 来源单号：★vbeln_j 交货单号
+    , CAST(TRIM(b.bill_line) AS VARCHAR(10))                                   AS src_bill_line       -- 来源订单行：★posnn 交货行项目
+    -- —— 以下 21 个字段 ⑦ 段无来源，统一置空 ——
+    , CAST(NULL AS INT)                                                       AS is_delete
+    , CAST(NULL AS VARCHAR(30))                                               AS duty_user_name
+    , CAST(NULL AS VARCHAR(600))                                              AS mat_supply_mode
+    , CAST(NULL AS VARCHAR(600))                                              AS po_control_mode
+    , CAST(NULL AS INT)                                                       AS po_freeze_period
+    , CAST(NULL AS INT)                                                       AS procurement_cycle
+    , CAST(NULL AS INT)                                                       AS schedule_merge_days
+    , CAST(NULL AS INT)                                                       AS min_stock
+    , CAST(NULL AS INT)                                                       AS max_stock
+    , CAST(NULL AS INT)                                                       AS min_stock_days
+    , CAST(NULL AS INT)                                                       AS max_stock_days
+    , CAST(NULL AS INT)                                                       AS replenish_stock
+    , CAST(NULL AS INT)                                                       AS replenish_stock_days
+    , CAST(NULL AS INT)                                                       AS target_stock_days
+    , CAST(NULL AS INT)                                                       AS target_stock
+    , CAST(NULL AS INT)                                                       AS asn_billed_days
+    , CAST(NULL AS INT)                                                       AS new_pr_build_frequence
+    , CAST(NULL AS VARCHAR(600))                                              AS moq
+    , CAST(NULL AS VARCHAR(600))                                              AS mpq
+    , CAST(NULL AS VARCHAR(30))                                               AS mat_list_status
+    , CAST(NULL AS VARCHAR(30))                                               AS cross_factory_status
+    , NOW()                                                                   AS load_dt             -- 加载时间：系统生成 now()（全表同值）
+  FROM (
+        -- ⑦-1 600：odss600_ztso04（无 wkpsl/fkstk/vbeln_j/posnn → 用 lfimg-fkimg / fksta / vbeln / posnr 替代）
+        SELECT '600' AS sys_no, s.mandt, s.werks, s.matnr
+             , s.kunag AS cust_code
+             , CAST(NULL AS VARCHAR(4)) AS order_type
+             , CAST(s.lfimg - s.fkimg AS DECIMAL(27,9)) AS qty
+             , CAST(NULLIF(TRIM(s.erdat), '') AS DATE) AS biz_dt
+             , s.vbeln AS bill_no
+             , CAST(CAST(s.posnr AS BIGINT) AS VARCHAR(10)) AS bill_line
+          FROM ods.odss600_ztso04 s
+         WHERE COALESCE(TRIM(s.fksta), '') <> 'C'
+           AND s.lfimg - s.fkimg > 0
+        UNION ALL
+        -- ⑦-2 700：odss700_ztsd033（wkpsl/erdat_f 为字符型）
+        SELECT '700' AS sys_no, s.mandt, s.werks, s.matnr
+             , s.kunnr AS cust_code
+             , CAST(s.auart AS VARCHAR(4)) AS order_type
+             , CAST(s.wkpsl AS DECIMAL(27,9)) AS qty
+             , CAST(NULLIF(TRIM(s.erdat_f), '') AS DATE) AS biz_dt
+             , s.vbeln_j AS bill_no
+             , CAST(s.posnn AS VARCHAR(10)) AS bill_line
+          FROM ods.odss700_ztsd033 s
+         WHERE COALESCE(TRIM(s.fkstk), '') <> 'C'
+           AND CAST(s.wkpsl AS DECIMAL(27,9)) > 0
+        UNION ALL
+        -- ⑦-3 800：odss800_ztsd033n（kunnr/werks 疑字段错位，按源表直取；order_type 按文档留空）
+        SELECT '800' AS sys_no, s.mandt, s.werks, s.matnr
+             , s.kunnr AS cust_code
+             , CAST(NULL AS VARCHAR(4)) AS order_type
+             , CAST(s.wkpsl AS DECIMAL(27,9)) AS qty
+             , CAST(NULLIF(TRIM(s.erdat_f), '') AS DATE) AS biz_dt
+             , s.vbeln_j AS bill_no
+             , CAST(s.posnn AS VARCHAR(10)) AS bill_line
+          FROM ods.odss800_ztsd033n s
+         WHERE COALESCE(TRIM(s.fkstk), '') <> 'C'
+           AND CAST(s.wkpsl AS DECIMAL(27,9)) > 0
+        UNION ALL
+        -- ⑦-4 900：odss900_ztsd033（wkpsl/erdat_f/posnn 为数值/日期型）
+        SELECT '900' AS sys_no, s.mandt, s.werks, s.matnr
+             , s.kunnr AS cust_code
+             , CAST(s.auart AS VARCHAR(4)) AS order_type
+             , CAST(s.wkpsl AS DECIMAL(27,9)) AS qty
+             , CAST(s.erdat_f AS DATE) AS biz_dt
+             , s.vbeln_j AS bill_no
+             , CAST(CAST(s.posnn AS BIGINT) AS VARCHAR(10)) AS bill_line
+          FROM ods.odss900_ztsd033 s
+         WHERE COALESCE(TRIM(s.fkstk), '') <> 'C'
+           AND s.wkpsl > 0
+       ) b
+  -- MBEWH 取价：按账套 union（600/700/800/900），取目标期间当期，同 matnr+bwkey 多行取 bwtar 为空者优先
+  LEFT JOIN (
+        SELECT mandt, matnr, bwkey, verpr, stprs, peinh
+          FROM (
+                SELECT mandt, matnr, bwkey, verpr, stprs, peinh
+                     , ROW_NUMBER() OVER (
+                         PARTITION BY mandt, matnr, bwkey
+                         ORDER BY CASE WHEN TRIM(COALESCE(bwtar, '')) = '' THEN 0 ELSE 1 END) AS rn
+                  FROM (
+                        SELECT mandt, matnr, bwkey, bwtar, verpr, stprs, peinh FROM ods.odss600_mbewh
+                         WHERE lfgja = CAST(LEFT(@dt_month, 4) AS INT) AND lfmon = CAST(RIGHT(@dt_month, 2) AS INT)
+                        UNION ALL
+                        SELECT mandt, matnr, bwkey, bwtar, verpr, stprs, peinh FROM ods.odss700_mbewh
+                         WHERE lfgja = CAST(LEFT(@dt_month, 4) AS INT) AND lfmon = CAST(RIGHT(@dt_month, 2) AS INT)
+                        UNION ALL
+                        SELECT mandt, matnr, bwkey, bwtar, verpr, stprs, peinh FROM ods.odss800_mbewh
+                         WHERE lfgja = CAST(LEFT(@dt_month, 4) AS INT) AND lfmon = CAST(RIGHT(@dt_month, 2) AS INT)
+                        UNION ALL
+                        SELECT mandt, matnr, bwkey, bwtar, verpr, stprs, peinh FROM ods.odss900_mbewh
+                         WHERE lfgja = CAST(LEFT(@dt_month, 4) AS INT) AND lfmon = CAST(RIGHT(@dt_month, 2) AS INT)
+                       ) u
+               ) t
+         WHERE rn = 1
+       ) mb
+    ON mb.mandt = b.mandt AND mb.matnr = b.matnr AND mb.bwkey = b.werks
+  -- 工厂 → 记账公司（T001K）
+  LEFT JOIN (
+        SELECT mandt, bwkey, bukrs FROM ods.odss600_t001k
+        UNION ALL SELECT mandt, bwkey, bukrs FROM ods.odss700_t001k
+        UNION ALL SELECT mandt, bwkey, bukrs FROM ods.odss800_t001k
+        UNION ALL SELECT mandt, bwkey, bukrs FROM ods.odss900_t001k
+       ) k
+    ON k.mandt = b.mandt AND k.bwkey = b.werks
+  -- 公司 → 本位币（T001）
+  LEFT JOIN (
+        SELECT mandt, bukrs, waers FROM ods.odss600_t001
+        UNION ALL SELECT mandt, bukrs, waers FROM ods.odss700_t001
+        UNION ALL SELECT mandt, bukrs, waers FROM ods.odss800_t001
+        UNION ALL SELECT mandt, bukrs, waers FROM ods.odss900_t001
+       ) c
+    ON c.mandt = b.mandt AND c.bukrs = k.bukrs
+  -- 客户名称（KNA1，按账套）
+  LEFT JOIN (
+        SELECT mandt, kunnr, name1 FROM ods.odss600_kna1
+        UNION ALL SELECT mandt, kunnr, name1 FROM ods.odss700_kna1
+        UNION ALL SELECT mandt, kunnr, name1 FROM ods.odss800_kna1
+        UNION ALL SELECT mandt, kunnr, name1 FROM ods.odss900_kna1
+       ) kn
+    ON kn.mandt = b.mandt AND kn.kunnr = b.cust_code
+  LEFT JOIN dim.dim_fi_mr_material_dd mat ON mat.material_code = b.matnr
+;
+
+-- ==================================================================== --
+-- 来源段 ⑧ 采购在途（ZLAGRIR02 未交订单）：ods.odss600_zlagrir02（700/800/900 待入湖；810 无表）
+-- 取数限制：menge - mengr > 0（未交数量 > 0 的采购订单行）；⑧期末余额，不按 budat 截月
+-- 数量：menge - mengr；金额：dmbgr（本币，直取，不用 MBEWH）；单价：netpr ÷ peinh；价格单位：peinh
+-- 币种：源表 waers（dmb* 已本币）；单位：源表 meins 优先，空则物料大表 MEINS
+-- 管报科目：S1402020000 物资采购-在途；无库位 → 非在库
+-- ==================================================================== --
+DELETE FROM test.dwd_fi_mr_inv_stock_detail_mi
+ WHERE dt_month = @dt_month
+   AND ods_src = 'ZLAGRIR02' ;
+
+INSERT INTO test.dwd_fi_mr_inv_stock_detail_mi
+(
+  dt_month, `year`, `month`
+, company_code, werks_code, lgort_code, material_code
+, type_src, system_src, ods_src, data_form, stock_status
+, order_type, cust_mdm_code, cust_mdm_name
+, qty, inv_bcy_amt, price_bcy_amt, price_unit, price_src, unit_code, currency_code
+, stock_dt, biz_dt, acct_src_code, acct_ma_code, waixie_caliber
+, src_bill_no, src_bill_line, is_delete, duty_user_name
+, mat_supply_mode, po_control_mode, po_freeze_period, procurement_cycle, schedule_merge_days
+, min_stock, max_stock, min_stock_days, max_stock_days
+, replenish_stock, replenish_stock_days, target_stock_days, target_stock
+, asn_billed_days, new_pr_build_frequence, moq, mpq, mat_list_status, cross_factory_status
+, load_dt
+)
+SELECT
+      CAST(@dt_month AS VARCHAR(6))                                           AS dt_month            -- 期间（参数 p_dt_month，YYYYMM）
+    , CAST(LEFT(@dt_month, 4) AS VARCHAR(4))                                  AS `year`              -- 年 ＝ LEFT(dt_month,4)
+    , CAST(RIGHT(@dt_month, 2) AS VARCHAR(2))                                 AS `month`             -- 月 ＝ RIGHT(dt_month,2)
+    , CAST(COALESCE(TRIM(k.bukrs), '') AS VARCHAR(10))                         AS company_code        -- 记账公司编码（◐T001K.bukrs，BWKEY=ZLAGRIR02.werks AND MANDT）
+    , CAST(COALESCE(TRIM(b.werks), '') AS VARCHAR(4))                          AS werks_code          -- 工厂编码（★ZLAGRIR02.werks）
+    , CAST('' AS VARCHAR(10))                                                 AS lgort_code          -- 库位编码：⑧ 无库位要素 → 留空（判非在库）
+    , CAST(COALESCE(TRIM(b.matnr), '') AS VARCHAR(40))                         AS material_code       -- 物料编码（★ZLAGRIR02.matnr）
+    , CAST('STOCK' AS VARCHAR(10))                                            AS type_src            -- 来源段：常量 'STOCK'（在途两态同归 STOCK）
+    , CAST(CONCAT('SAP', COALESCE(TRIM(b.mandt), '')) AS VARCHAR(10))          AS system_src          -- 来源系统：CONCAT('SAP', mandt) → SAP600（700/800/900 入湖后按实例补）
+    , CAST('ZLAGRIR02' AS VARCHAR(30))                                        AS ods_src             -- 来源表标识：常量 'ZLAGRIR02'（一源一值：采购在途）
+    , CAST('MAT' AS VARCHAR(10))                                              AS data_form           -- 数据形态：常量 'MAT'
+    , CAST('非在库' AS VARCHAR(20))                                           AS stock_status        -- 库存状态：未交货行无库位 → 非在库
+    , CAST(NULL AS VARCHAR(4))                                                AS order_type          -- 订单类型：⑧ 无 → 留空
+    , CAST(COALESCE(TRIM(b.lifnr), '') AS VARCHAR(20))                         AS cust_mdm_code       -- 客商编码：★lifnr 供应商
+    , CAST(sup.supplier_name AS VARCHAR(200))                                 AS cust_mdm_name       -- 客商名称：◐按 lifnr 关联 dw.dim_supplier_base_info_dd 取 supplier_name
+    , CAST(COALESCE(b.qty, 0) AS DECIMAL(27,9))                                AS qty                 -- 数量：◐menge - mengr（未交数量）
+    , CAST(COALESCE(b.amt, 0) AS DECIMAL(27,9))                                AS inv_bcy_amt         -- 库存金额：★dmbgr（本币，直取，不用 MBEWH）
+    , CAST(CASE WHEN COALESCE(b.peinh, 0) = 0 THEN NULL
+                ELSE b.netpr / b.peinh END AS DECIMAL(27,9))                  AS price_bcy_amt       -- 成本单价：◐netpr ÷ peinh
+    , CAST(COALESCE(b.peinh, 1) AS DECIMAL(27,9))                              AS price_unit          -- 价格单位：★peinh
+    , CAST('ZLAGRIR02' AS VARCHAR(20))                                        AS price_src           -- 取价来源：★取源表 ZLAGRIR02（netpr÷peinh）
+    , CAST(COALESCE(NULLIF(TRIM(b.meins), ''), mat.base_unit_measure_mdg_code) AS VARCHAR(3)) AS unit_code -- 库存单位：◐源表 meins 优先，空则物料大表 MEINS
+    , CAST(TRIM(b.waers) AS VARCHAR(3))                                        AS currency_code       -- 货币：★waers（dmb* 已本币）
+    , CAST(@stock_dt AS DATE)                                                 AS stock_dt            -- 数据日期：参数派生，取 dt_month 最后一天
+    , b.biz_dt                                                                AS biz_dt              -- 业务日期：★budat 采购过账日期
+    , CAST(NULL AS VARCHAR(20))                                               AS acct_src_code       -- 原始科目编码：⑧ 无科目列 → 置空
+    , CAST('S1402020000' AS VARCHAR(20))                                      AS acct_ma_code        -- 管报科目：S1402020000 物资采购-在途（采购在途）
+    , CAST(NULL AS VARCHAR(20))                                               AS waixie_caliber      -- 外协口径：⑧ 当前置空（后续新增外协来源后按段赋口径）
+    , CAST(TRIM(b.ebeln) AS VARCHAR(40))                                       AS src_bill_no         -- 来源单号：★ebeln 采购订单号
+    , CAST(TRIM(b.ebelp) AS VARCHAR(10))                                       AS src_bill_line       -- 来源订单行：★ebelp 采购订单行
+    -- —— 以下 21 个字段 ⑧ 段无来源，统一置空 ——
+    , CAST(NULL AS INT)                                                       AS is_delete
+    , CAST(NULL AS VARCHAR(30))                                               AS duty_user_name
+    , CAST(NULL AS VARCHAR(600))                                              AS mat_supply_mode
+    , CAST(NULL AS VARCHAR(600))                                              AS po_control_mode
+    , CAST(NULL AS INT)                                                       AS po_freeze_period
+    , CAST(NULL AS INT)                                                       AS procurement_cycle
+    , CAST(NULL AS INT)                                                       AS schedule_merge_days
+    , CAST(NULL AS INT)                                                       AS min_stock
+    , CAST(NULL AS INT)                                                       AS max_stock
+    , CAST(NULL AS INT)                                                       AS min_stock_days
+    , CAST(NULL AS INT)                                                       AS max_stock_days
+    , CAST(NULL AS INT)                                                       AS replenish_stock
+    , CAST(NULL AS INT)                                                       AS replenish_stock_days
+    , CAST(NULL AS INT)                                                       AS target_stock_days
+    , CAST(NULL AS INT)                                                       AS target_stock
+    , CAST(NULL AS INT)                                                       AS asn_billed_days
+    , CAST(NULL AS INT)                                                       AS new_pr_build_frequence
+    , CAST(NULL AS VARCHAR(600))                                              AS moq
+    , CAST(NULL AS VARCHAR(600))                                              AS mpq
+    , CAST(NULL AS VARCHAR(30))                                               AS mat_list_status
+    , CAST(NULL AS VARCHAR(30))                                               AS cross_factory_status
+    , NOW()                                                                   AS load_dt             -- 加载时间：系统生成 now()（全表同值）
+  FROM (
+        SELECT s.mandt, s.werks, s.matnr, s.lifnr, s.ebeln, s.ebelp
+             , s.menge - s.mengr AS qty
+             , s.dmbgr AS amt
+             , s.netpr, s.peinh, s.waers, s.meins
+             , CAST(NULLIF(TRIM(s.budat), '') AS DATE) AS biz_dt
+          FROM ods.odss600_zlagrir02 s
+         WHERE s.menge - s.mengr > 0
+       ) b
+  -- 工厂 → 记账公司（T001K，仅 600 有表）
+  LEFT JOIN ods.odss600_t001k k ON k.mandt = b.mandt AND k.bwkey = b.werks
+  LEFT JOIN dim.dim_fi_mr_material_dd mat ON mat.material_code = b.matnr
+  LEFT JOIN dw.dim_supplier_base_info_dd sup ON sup.supplier_code = b.lifnr
+;
+
+-- ==================================================================== --
+-- 来源段 ⑨ 理论库存（ZMB005，外协口径2）：ods.odss600/700/800/900_zmb005（四套 union）
+-- 取数限制：werks 非空；labst ≠ 0（=0 不落；负值是否保留待业务确认）；
+--           ZMB005 为快照表、无期间列（四套各仅 1 个 load_dt 批次，全量即最新快照；aedat 仅核对）
+-- 粒度：物料 + 工厂 + 供应商（无库位、无凭证号），同键 SUM(labst)
+-- 取价：MBEWH 先 verpr 后 stprs、两价都缺→0；单位取源表 meins；币种取 T001.waers；公司取 T001K.bukrs
+-- 管报科目：S1403900003 带料外协；外协口径：'2'（ZMB005 理论库存段）；无库位 → 非在库
+-- ==================================================================== --
+DELETE FROM test.dwd_fi_mr_inv_stock_detail_mi
+ WHERE dt_month = @dt_month
+   AND ods_src = 'ZMB005' ;
+
+INSERT INTO test.dwd_fi_mr_inv_stock_detail_mi
+(
+  dt_month, `year`, `month`
+, company_code, werks_code, lgort_code, material_code
+, type_src, system_src, ods_src, data_form, stock_status
+, order_type, cust_mdm_code, cust_mdm_name
+, qty, inv_bcy_amt, price_bcy_amt, price_unit, price_src, unit_code, currency_code
+, stock_dt, biz_dt, acct_src_code, acct_ma_code, waixie_caliber
+, src_bill_no, src_bill_line, is_delete, duty_user_name
+, mat_supply_mode, po_control_mode, po_freeze_period, procurement_cycle, schedule_merge_days
+, min_stock, max_stock, min_stock_days, max_stock_days
+, replenish_stock, replenish_stock_days, target_stock_days, target_stock
+, asn_billed_days, new_pr_build_frequence, moq, mpq, mat_list_status, cross_factory_status
+, load_dt
+)
+SELECT
+      CAST(@dt_month AS VARCHAR(6))                                           AS dt_month            -- 期间（参数 p_dt_month，YYYYMM）
+    , CAST(LEFT(@dt_month, 4) AS VARCHAR(4))                                  AS `year`              -- 年 ＝ LEFT(dt_month,4)
+    , CAST(RIGHT(@dt_month, 2) AS VARCHAR(2))                                 AS `month`             -- 月 ＝ RIGHT(dt_month,2)
+    , CAST(COALESCE(TRIM(k.bukrs), '') AS VARCHAR(10))                         AS company_code        -- 记账公司编码（◐T001K.bukrs，BWKEY=ZMB005.werks AND MANDT）
+    , CAST(COALESCE(TRIM(b.werks), '') AS VARCHAR(4))                          AS werks_code          -- 工厂编码（★ZMB005.werks，过滤非空）
+    , CAST('' AS VARCHAR(10))                                                 AS lgort_code          -- 库位编码：⑨ 无库位要素 → 留空（判非在库）
+    , CAST(COALESCE(TRIM(b.matnr), '') AS VARCHAR(40))                         AS material_code       -- 物料编码（★ZMB005.matnr）
+    , CAST('STOCK' AS VARCHAR(10))                                            AS type_src            -- 来源段：常量 'STOCK'（理论库存归 STOCK 段，靠 stock_status+ods_src 区分）
+    , CAST(CONCAT('SAP', COALESCE(TRIM(b.mandt), '')) AS VARCHAR(10))          AS system_src          -- 来源系统：CONCAT('SAP', mandt) → SAP600/SAP700/SAP800/SAP900
+    , CAST('ZMB005' AS VARCHAR(30))                                           AS ods_src             -- 来源表标识：常量 'ZMB005'（一源一值：理论库存）
+    , CAST('MAT' AS VARCHAR(10))                                              AS data_form           -- 数据形态：常量 'MAT'
+    , CAST('非在库' AS VARCHAR(20))                                           AS stock_status        -- 库存状态：无库位 → 非在库
+    , CAST(NULL AS VARCHAR(4))                                                AS order_type          -- 订单类型：⑨ 无 → 留空
+    , CAST(COALESCE(TRIM(b.lifnr), '') AS VARCHAR(20))                         AS cust_mdm_code       -- 客商编码：★ZMB005.lifnr 供应商（粒度 物料+工厂+供应商）
+    , CAST(lf.name1 AS VARCHAR(200))                                          AS cust_mdm_name       -- 客商名称：◐按 lifnr 关联对应账套 LFA1 取 name1
+    , CAST(COALESCE(b.qty, 0) AS DECIMAL(27,9))                                AS qty                 -- 数量：★SUM(labst)（非限制使用的估价库存；同键多行汇总）
+    , CAST(COALESCE(b.qty, 0) * (CASE WHEN COALESCE(mb.verpr, 0) <> 0 THEN mb.verpr
+                                       WHEN COALESCE(mb.stprs, 0) <> 0 THEN mb.stprs
+                                       ELSE 0 END) AS DECIMAL(27,9))          AS inv_bcy_amt         -- 库存金额：◐数量×MBEWH 单价（本段无金额列）
+    , CAST(CASE WHEN COALESCE(mb.verpr, 0) <> 0 THEN mb.verpr
+                WHEN COALESCE(mb.stprs, 0) <> 0 THEN mb.stprs
+                ELSE 0 END AS DECIMAL(27,9))                                  AS price_bcy_amt       -- 成本单价：◐MBEWH 先 verpr 后 stprs，两价都缺→0
+    , CAST(COALESCE(NULLIF(mb.peinh, 0), 1) AS DECIMAL(27,9))                  AS price_unit          -- 价格单位：◐随 MBEWH.peinh
+    , CASE WHEN COALESCE(mb.verpr, 0) <> 0 THEN 'MBEWH-verpr'
+           WHEN COALESCE(mb.stprs, 0) <> 0 THEN 'MBEWH-stprs'
+           ELSE NULL END                                                      AS price_src           -- 取价来源：取 verpr 标 MBEWH-verpr / 取 stprs 标 MBEWH-stprs / 都缺→空
+    , CAST(COALESCE(NULLIF(TRIM(b.unit_code), ''), mat.base_unit_measure_mdg_code) AS VARCHAR(3)) AS unit_code -- 库存单位：★ZMB005.meins 直取（空则回落物料大表 MEINS）
+    , CAST(TRIM(c.waers) AS VARCHAR(3))                                        AS currency_code       -- 货币：◐T001.waers（BUKRS=company_code AND MANDT）
+    , CAST(@stock_dt AS DATE)                                                 AS stock_dt            -- 数据日期：参数派生，取 dt_month 最后一天
+    , CAST(NULL AS DATE)                                                      AS biz_dt              -- 业务日期：⑨ 无 → 留空（aedat 仅核对）
+    , CAST(NULL AS VARCHAR(20))                                               AS acct_src_code       -- 原始科目编码：⑨ 无科目列 → 置空
+    , CAST('S1403900003' AS VARCHAR(20))                                      AS acct_ma_code        -- 管报科目：S1403900003 带料外协（外协口径2）
+    , CAST('2' AS VARCHAR(20))                                                AS waixie_caliber      -- 外协口径：常量 '2'（ZMB005 理论库存段）
+    , CAST(NULL AS VARCHAR(40))                                               AS src_bill_no         -- 来源单号：⑨ 无 → 置空
+    , CAST(NULL AS VARCHAR(10))                                               AS src_bill_line       -- 来源订单行：⑨ 无 → 置空
+    -- —— 以下 21 个字段 ⑨ 段无来源，统一置空 ——
+    , CAST(NULL AS INT)                                                       AS is_delete
+    , CAST(NULL AS VARCHAR(30))                                               AS duty_user_name
+    , CAST(NULL AS VARCHAR(600))                                              AS mat_supply_mode
+    , CAST(NULL AS VARCHAR(600))                                              AS po_control_mode
+    , CAST(NULL AS INT)                                                       AS po_freeze_period
+    , CAST(NULL AS INT)                                                       AS procurement_cycle
+    , CAST(NULL AS INT)                                                       AS schedule_merge_days
+    , CAST(NULL AS INT)                                                       AS min_stock
+    , CAST(NULL AS INT)                                                       AS max_stock
+    , CAST(NULL AS INT)                                                       AS min_stock_days
+    , CAST(NULL AS INT)                                                       AS max_stock_days
+    , CAST(NULL AS INT)                                                       AS replenish_stock
+    , CAST(NULL AS INT)                                                       AS replenish_stock_days
+    , CAST(NULL AS INT)                                                       AS target_stock_days
+    , CAST(NULL AS INT)                                                       AS target_stock
+    , CAST(NULL AS INT)                                                       AS asn_billed_days
+    , CAST(NULL AS INT)                                                       AS new_pr_build_frequence
+    , CAST(NULL AS VARCHAR(600))                                              AS moq
+    , CAST(NULL AS VARCHAR(600))                                              AS mpq
+    , CAST(NULL AS VARCHAR(30))                                               AS mat_list_status
+    , CAST(NULL AS VARCHAR(30))                                               AS cross_factory_status
+    , NOW()                                                                   AS load_dt             -- 加载时间：系统生成 now()（全表同值）
+  FROM (
+        -- ⑨ 四套 union 后按 物料+工厂+供应商 汇总；labst=0 不落、werks 非空
+        SELECT mandt
+             , TRIM(werks) AS werks
+             , TRIM(matnr) AS matnr
+             , TRIM(lifnr) AS lifnr
+             , SUM(labst)  AS qty
+             , MAX(TRIM(meins)) AS unit_code
+          FROM (
+                SELECT mandt, werks, matnr, lifnr, labst, meins FROM ods.odss600_zmb005
+                UNION ALL
+                SELECT mandt, werks, matnr, lifnr, CAST(NULLIF(TRIM(labst), '') AS DECIMAL(27,9)) AS labst, meins FROM ods.odss700_zmb005   -- 700 表 labst 为字符型，需转数值
+                UNION ALL
+                SELECT mandt, werks, matnr, lifnr, labst, meins FROM ods.odss800_zmb005
+                UNION ALL
+                SELECT mandt, werks, matnr, lifnr, labst, meins FROM ods.odss900_zmb005
+               ) z
+         WHERE TRIM(COALESCE(werks, '')) <> ''
+           AND COALESCE(labst, 0) <> 0
+         GROUP BY mandt, TRIM(werks), TRIM(matnr), TRIM(lifnr)
+       ) b
+  -- MBEWH 取价：按账套 union（600/700/800/900），取目标期间当期，同 matnr+bwkey 多行取 bwtar 为空者优先
+  LEFT JOIN (
+        SELECT mandt, matnr, bwkey, verpr, stprs, peinh
+          FROM (
+                SELECT mandt, matnr, bwkey, verpr, stprs, peinh
+                     , ROW_NUMBER() OVER (
+                         PARTITION BY mandt, matnr, bwkey
+                         ORDER BY CASE WHEN TRIM(COALESCE(bwtar, '')) = '' THEN 0 ELSE 1 END) AS rn
+                  FROM (
+                        SELECT mandt, matnr, bwkey, bwtar, verpr, stprs, peinh FROM ods.odss600_mbewh
+                         WHERE lfgja = CAST(LEFT(@dt_month, 4) AS INT) AND lfmon = CAST(RIGHT(@dt_month, 2) AS INT)
+                        UNION ALL
+                        SELECT mandt, matnr, bwkey, bwtar, verpr, stprs, peinh FROM ods.odss700_mbewh
+                         WHERE lfgja = CAST(LEFT(@dt_month, 4) AS INT) AND lfmon = CAST(RIGHT(@dt_month, 2) AS INT)
+                        UNION ALL
+                        SELECT mandt, matnr, bwkey, bwtar, verpr, stprs, peinh FROM ods.odss800_mbewh
+                         WHERE lfgja = CAST(LEFT(@dt_month, 4) AS INT) AND lfmon = CAST(RIGHT(@dt_month, 2) AS INT)
+                        UNION ALL
+                        SELECT mandt, matnr, bwkey, bwtar, verpr, stprs, peinh FROM ods.odss900_mbewh
+                         WHERE lfgja = CAST(LEFT(@dt_month, 4) AS INT) AND lfmon = CAST(RIGHT(@dt_month, 2) AS INT)
+                       ) u
+               ) t
+         WHERE rn = 1
+       ) mb
+    ON mb.mandt = b.mandt AND mb.matnr = b.matnr AND mb.bwkey = b.werks
+  -- 工厂 → 记账公司（T001K）
+  LEFT JOIN (
+        SELECT mandt, bwkey, bukrs FROM ods.odss600_t001k
+        UNION ALL SELECT mandt, bwkey, bukrs FROM ods.odss700_t001k
+        UNION ALL SELECT mandt, bwkey, bukrs FROM ods.odss800_t001k
+        UNION ALL SELECT mandt, bwkey, bukrs FROM ods.odss900_t001k
+       ) k
+    ON k.mandt = b.mandt AND k.bwkey = b.werks
+  -- 公司 → 本位币（T001）
+  LEFT JOIN (
+        SELECT mandt, bukrs, waers FROM ods.odss600_t001
+        UNION ALL SELECT mandt, bukrs, waers FROM ods.odss700_t001
+        UNION ALL SELECT mandt, bukrs, waers FROM ods.odss800_t001
+        UNION ALL SELECT mandt, bukrs, waers FROM ods.odss900_t001
+       ) c
+    ON c.mandt = b.mandt AND c.bukrs = k.bukrs
+  -- 供应商名称（LFA1，按账套）
+  LEFT JOIN (
+        SELECT mandt, lifnr, name1 FROM ods.odss600_lfa1
+        UNION ALL SELECT mandt, lifnr, name1 FROM ods.odss700_lfa1
+        UNION ALL SELECT mandt, lifnr, name1 FROM ods.odss800_lfa1
+        UNION ALL SELECT mandt, lifnr, name1 FROM ods.odss900_lfa1
+       ) lf
+    ON lf.mandt = b.mandt AND lf.lifnr = b.lifnr
+  LEFT JOIN dim.dim_fi_mr_material_dd mat ON mat.material_code = b.matnr
+;
