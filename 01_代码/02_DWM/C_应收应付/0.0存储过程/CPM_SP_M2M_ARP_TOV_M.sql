@@ -7,9 +7,9 @@ CREATE OR REPLACE PROCEDURE CPM_SP_M2M_ARP_TOV_M(
   /*******************************************************************************
    *                              存储过程说明
    *-----------------------------------------------------------------------------
-   * 最后更新时间：20261211 18:00
-   * 本次修改：ALTER BY 20261211 18:00 SHIQINGFENG.EX 收入利润中心映射新增批次0，按公司+利润中心匹配并优先于批次1，占用映射不变。
-   * 上次修改：ALTER BY 20261210 19:55 SHIQINGFENG.EX 核心利润调整取数变换符号，金额取负。
+   * 最后更新时间：20261221 16:55
+   * 本次修改：ALTER BY 20261221 16:55 ZHOUHONG.EX SELECT * 改为显式字段，逻辑不变。
+   * 上次修改：ALTER BY 20261211 18:00 SHIQINGFENG.EX 收入利润中心映射新增批次0，按公司+利润中心匹配并优先于批次1，占用映射不变。
    *
    * 过程名称  ：CPM_SP_M2M_ARP_TOV_M
    * 功能描述  ：装载应收周转计算汇总表
@@ -17,6 +17,7 @@ CREATE OR REPLACE PROCEDURE CPM_SP_M2M_ARP_TOV_M(
    * 目标表    ：AW_MR9_ARPM03_000001
    *
    * 修改历史：
+   *   ALTER BY 20261221 16:55 ZHOUHONG.EX SELECT * 改为显式字段，逻辑不变。
    *   ALTER BY 20261211 18:00 SHIQINGFENG.EX 收入利润中心映射新增批次0，按公司+利润中心匹配并优先于批次1，占用映射不变。
    *   ALTER BY 20261210 19:55 SHIQINGFENG.EX 核心利润调整取数变换符号，金额取负。
    *   ALTER BY 20261204 17:38 SHIQINGFENG.EX 收入挑行分区加入事业部：同一事业部的周转行才竞争承载收入，避免跨事业部抢行把另一份收入置零。
@@ -992,7 +993,30 @@ BEGIN
   ),
   /* 渠道分组映射：批次1→2→3→4顺序回退，全部未命中保留原兜底值。 */
   REVENUE_NF AS (
-    SELECT B.*
+    /* ALTER BY 20261221 16:55 ZHOUHONG.EX SELECT * 改为显式字段，逻辑不变。 */
+    SELECT B.COD_SCENARIO
+        , B.COD_PERIODO
+        , B.COD_AZIENDA
+        , B.COD_BG
+        , B.COD_CONTO
+        , B.CUST_CODE
+        , B.CUST_NAME
+        , B.CUST_HEAD_CODE
+        , B.CUST_HEAD_NAME
+        , B.SRC_SYSTEM
+        , B.COD_AZI_CTP
+        , B.D_CHANNEL
+        , B.D_CHANNEL_BU
+        , B.SRC_COD_DEST2
+        , B.MATERIAL_GROUP_CODE
+        , B.SRC_COD_DEST3
+        , B.SRC_D_SALE_DEPT
+        , B.SRC_DETAIL
+        , B.GL_ORG_REV
+        , B.CHANNEL_L1_CODE
+        , B.CHANNEL_L2_CODE
+        , B.COUNTRY_CODE
+        , B.COMPANY_SCOPE
         , NVL(NVL(NVL(F1.ONOFFLINE_CODE, F2.ONOFFLINE_CODE), NVL(F3.ONOFFLINE_CODE, F4.ONOFFLINE_CODE)), 'ZZZZ') AS D_ONOFFLINE
       FROM REVENUE_SRC B
       LEFT JOIN NF_MAPPING_RULE F1
@@ -1013,7 +1037,31 @@ BEGIN
   ),
   /* 利润中心映射：公司+渠道分组 → 按公司 → 按源利润中心 → 公司+物料组 → 原利润中心顺序回退。 */
   REVENUE_PROFIT AS (
-    SELECT N.*
+    /* ALTER BY 20261221 16:55 ZHOUHONG.EX SELECT * 改为显式字段，逻辑不变。 */
+    SELECT N.COD_SCENARIO
+        , N.COD_PERIODO
+        , N.COD_AZIENDA
+        , N.COD_BG
+        , N.COD_CONTO
+        , N.CUST_CODE
+        , N.CUST_NAME
+        , N.CUST_HEAD_CODE
+        , N.CUST_HEAD_NAME
+        , N.SRC_SYSTEM
+        , N.COD_AZI_CTP
+        , N.D_CHANNEL
+        , N.D_CHANNEL_BU
+        , N.SRC_COD_DEST2
+        , N.MATERIAL_GROUP_CODE
+        , N.SRC_COD_DEST3
+        , N.SRC_D_SALE_DEPT
+        , N.SRC_DETAIL
+        , N.GL_ORG_REV
+        , N.CHANNEL_L1_CODE
+        , N.CHANNEL_L2_CODE
+        , N.COUNTRY_CODE
+        , N.COMPANY_SCOPE
+        , N.D_ONOFFLINE
         /* ALTER BY 20261211 18:00 SHIQINGFENG.EX 【映射】优先级插入批次0，位于公司+渠道规则之后、批次1之前。 */
         , NVL(NVL(P1.PROFITCENTER_CODE, R0.COD_DEST2), NVL(R1.COD_DEST2, NVL(R2.COD_DEST2, NVL(P6.PROFITCENTER_CODE, NVL(N.SRC_COD_DEST2, 'ZZZZ'))))) AS COD_DEST2
       FROM REVENUE_NF N
@@ -1140,7 +1188,42 @@ BEGIN
   ),
   /* REVENUE：管理口径收入先按ZAMOUNT和ZAMOUNT_L2两个周转类别展开。 */
   REVENUE AS (
-    SELECT R.*
+    /* ALTER BY 20261221 16:55 ZHOUHONG.EX SELECT * 改为显式字段，逻辑不变。 */
+    SELECT R.COD_SCENARIO
+        , R.COD_PERIODO
+        , R.COD_AZIENDA
+        , R.COD_BG
+        , R.COD_CONTO
+        , R.COD_CATEGORIA
+        , R.GRP_SCOPE
+        , R.CUST_CODE
+        , R.CUST_NAME
+        , R.CUST_HEAD_CODE
+        , R.CUST_HEAD_NAME
+        , R.CUST_BRANCH_CODE
+        , R.CUST_BRANCH_NAME
+        , R.COD_AZI_CTP
+        , R.COUNTRY_NAME
+        , R.NATURE_L2_NAME
+        , R.D_CHANNEL
+        , R.D_ONOFFLINE
+        , R.COD_DEST2
+        , R.COD_DEST3
+        , R.D_SALE_DEPT
+        , R.D_CHANNEL_BU
+        , R.D_CC_CUSTGRP
+        , R.COD_VALUTA
+        , R.AR_AMT
+        , R.REV_AMT
+        , R.F1_ODUE_AMT
+        , R.F2_EPAY_AMT
+        , R.F3_ECR_AMT
+        , R.F4_UREB_AMT
+        , R.F5_UFEE_AMT
+        , R.F6_INVSM_AMT
+        , R.F7_GSUB_AMT
+        , R.F8_ADJ_AMT
+        , R.SRC_DETAIL
         , C.COD_CATEGORIA AS REV_COD_CATEGORIA
       FROM REVENUE_CALC R
       CROSS JOIN (
@@ -1153,7 +1236,41 @@ BEGIN
   ),
   /* 周转预映射：收入匹配前先完成利润中心与账套事业部映射。 */
   TURNOVER_MAPPED AS (
-    SELECT T.*
+    /* ALTER BY 20261221 16:55 ZHOUHONG.EX SELECT * 改为显式字段，逻辑不变。 */
+    SELECT T.COD_SCENARIO
+        , T.COD_PERIODO
+        , T.COD_AZIENDA
+        , T.COD_CONTO
+        , T.COD_CATEGORIA
+        , T.GRP_SCOPE
+        , T.CUST_CODE
+        , T.CUST_NAME
+        , T.CUST_HEAD_CODE
+        , T.CUST_HEAD_NAME
+        , T.CUST_BRANCH_CODE
+        , T.CUST_BRANCH_NAME
+        , T.COD_AZI_CTP
+        , T.COUNTRY_NAME
+        , T.NATURE_L2_NAME
+        , T.D_CHANNEL
+        , T.D_ONOFFLINE
+        , T.COD_DEST2
+        , T.COD_DEST3
+        , T.D_SALE_DEPT
+        , T.D_CHANNEL_BU
+        , T.D_CC_CUSTGRP
+        , T.COD_VALUTA
+        , T.AR_AMT
+        , T.REV_AMT
+        , T.F1_ODUE_AMT
+        , T.F2_EPAY_AMT
+        , T.F3_ECR_AMT
+        , T.F4_UREB_AMT
+        , T.F5_UFEE_AMT
+        , T.F6_INVSM_AMT
+        , T.F7_GSUB_AMT
+        , T.F8_ADJ_AMT
+        , T.SRC_DETAIL
         , PCR.COD_BG AS D_BG
       FROM TURNOVER T
       JOIN PCR_BG_MAP PCR
@@ -1210,7 +1327,42 @@ BEGIN
   ),
   /* 过滤负净额事业部后的有效周转，后续收入匹配只使用这部分数据。 */
   FILTERED_TURNOVER AS (
-    SELECT T.*
+    /* ALTER BY 20261221 16:55 ZHOUHONG.EX SELECT * 改为显式字段，逻辑不变。 */
+    SELECT T.COD_SCENARIO
+        , T.COD_PERIODO
+        , T.COD_AZIENDA
+        , T.COD_CONTO
+        , T.COD_CATEGORIA
+        , T.GRP_SCOPE
+        , T.CUST_CODE
+        , T.CUST_NAME
+        , T.CUST_HEAD_CODE
+        , T.CUST_HEAD_NAME
+        , T.CUST_BRANCH_CODE
+        , T.CUST_BRANCH_NAME
+        , T.COD_AZI_CTP
+        , T.COUNTRY_NAME
+        , T.NATURE_L2_NAME
+        , T.D_CHANNEL
+        , T.D_ONOFFLINE
+        , T.COD_DEST2
+        , T.COD_DEST3
+        , T.D_SALE_DEPT
+        , T.D_CHANNEL_BU
+        , T.D_CC_CUSTGRP
+        , T.COD_VALUTA
+        , T.AR_AMT
+        , T.REV_AMT
+        , T.F1_ODUE_AMT
+        , T.F2_EPAY_AMT
+        , T.F3_ECR_AMT
+        , T.F4_UREB_AMT
+        , T.F5_UFEE_AMT
+        , T.F6_INVSM_AMT
+        , T.F7_GSUB_AMT
+        , T.F8_ADJ_AMT
+        , T.SRC_DETAIL
+        , T.D_BG
       FROM TURNOVER_MAPPED T
     WHERE NOT EXISTS (
           SELECT 1
@@ -1310,7 +1462,42 @@ BEGIN
         , T.SRC_DETAIL
       FROM (
              
-             SELECT T.*
+             /* ALTER BY 20261221 16:55 ZHOUHONG.EX SELECT * 改为显式字段，逻辑不变。 */
+             SELECT T.COD_SCENARIO
+                  , T.COD_PERIODO
+                  , T.COD_AZIENDA
+                  , T.COD_CONTO
+                  , T.COD_CATEGORIA
+                  , T.GRP_SCOPE
+                  , T.CUST_CODE
+                  , T.CUST_NAME
+                  , T.CUST_HEAD_CODE
+                  , T.CUST_HEAD_NAME
+                  , T.CUST_BRANCH_CODE
+                  , T.CUST_BRANCH_NAME
+                  , T.COD_AZI_CTP
+                  , T.COUNTRY_NAME
+                  , T.NATURE_L2_NAME
+                  , T.D_CHANNEL
+                  , T.D_ONOFFLINE
+                  , T.COD_DEST2
+                  , T.COD_DEST3
+                  , T.D_SALE_DEPT
+                  , T.D_CHANNEL_BU
+                  , T.D_CC_CUSTGRP
+                  , T.COD_VALUTA
+                  , T.AR_AMT
+                  , T.REV_AMT
+                  , T.F1_ODUE_AMT
+                  , T.F2_EPAY_AMT
+                  , T.F3_ECR_AMT
+                  , T.F4_UREB_AMT
+                  , T.F5_UFEE_AMT
+                  , T.F6_INVSM_AMT
+                  , T.F7_GSUB_AMT
+                  , T.F8_ADJ_AMT
+                  , T.SRC_DETAIL
+                  , T.D_BG
                   /* ALTER BY 20261204 17:38 SHIQINGFENG.EX 【事业部】挑行分区加入D_BG：各事业部在自身范围内挑一行承载收入，避免跨事业部抢行把另一份收入置零。 */
                   , ROW_NUMBER() OVER (
                         PARTITION BY T.COD_SCENARIO, T.COD_PERIODO, T.COD_AZIENDA

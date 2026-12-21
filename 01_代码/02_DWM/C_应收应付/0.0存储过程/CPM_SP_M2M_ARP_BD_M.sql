@@ -7,9 +7,9 @@ CREATE OR REPLACE PROCEDURE CPM_SP_M2M_ARP_BD_M(
   /*******************************************************************************
    *                              存储过程说明
    *-----------------------------------------------------------------------------
-   * 最后更新时间：20261126 19:30
-   * 本次修改：ALTER BY 20261126 19:30 SHIQINGFENG.EX 新增
-   * 上次修改：
+   * 最后更新时间：20261221 16:55
+   * 本次修改：ALTER BY 20261221 16:55 ZHOUHONG.EX SELECT * 改为显式字段，逻辑不变。
+   * 上次修改：ALTER BY 20261126 19:30 SHIQINGFENG.EX 新增
    *
    * 过程名称  ：CPM_SP_M2M_ARP_BD_M
    * 功能描述  ：按STEP1坏账计提基数、STEP2坏账计算、STEP3坏账分摊三步加工ARPM02坏账表
@@ -17,6 +17,7 @@ CREATE OR REPLACE PROCEDURE CPM_SP_M2M_ARP_BD_M(
    * 目标表    ：AW_MR9_ARPM02_000001
    *
    * 修改历史：
+   *   ALTER BY 20261221 16:55 ZHOUHONG.EX SELECT * 改为显式字段，逻辑不变。
    *   ALTER BY 20261126 19:30 SHIQINGFENG.EX 新增
    *******************************************************************************/
   V_SCENARIO       VARCHAR2(30);
@@ -159,7 +160,21 @@ BEGIN
     ),
     /* 将各账龄列转为账龄编号和金额，便于统一执行长账龄优先规则。 */
     AGE_UNPIVOT AS (
-      SELECT *
+      /* ALTER BY 20261221 16:55 ZHOUHONG.EX SELECT * 改为显式字段，逻辑不变。 */
+      SELECT OID
+          , COD_AZIENDA
+          , CUST_CODE
+          , COD_CONTO
+          , COD_DEST2
+          , CUST_HEAD_KEY
+          , COD_CATEGORIA
+          , SPC_DSV_DED_AMT
+          , SPC_REB_DED_AMT
+          , SPC_DEP_DED_AMT
+          , INS_COV_DAYS
+          , INS_UNCOV_RATIO
+          , RAW_AMT
+          , AGE_NO
         FROM BASE_DATA
         UNPIVOT (RAW_AMT FOR AGE_NO IN (
           BCY_ADJ_INCL_1_AMT AS 1, BCY_ADJ_INCL_2_AMT AS 2, BCY_ADJ_INCL_3_AMT AS 3
@@ -170,14 +185,46 @@ BEGIN
     ),
     /* 按账龄倒序计算每行之前已占用的正数金额。 */
     AGE_PROGRESS AS (
-      SELECT AGE_UNPIVOT.*, GREATEST(NVL(RAW_AMT, 0), 0) POS_AMT
+      /* ALTER BY 20261221 16:55 ZHOUHONG.EX SELECT * 改为显式字段，逻辑不变。 */
+      SELECT OID
+          , COD_AZIENDA
+          , CUST_CODE
+          , COD_CONTO
+          , COD_DEST2
+          , CUST_HEAD_KEY
+          , COD_CATEGORIA
+          , SPC_DSV_DED_AMT
+          , SPC_REB_DED_AMT
+          , SPC_DEP_DED_AMT
+          , INS_COV_DAYS
+          , INS_UNCOV_RATIO
+          , RAW_AMT
+          , AGE_NO
+          , GREATEST(NVL(RAW_AMT, 0), 0) POS_AMT
           , SUM(GREATEST(NVL(RAW_AMT, 0), 0)) OVER
               (PARTITION BY OID, COD_CONTO ORDER BY AGE_NO DESC ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) PRIOR_POS
         FROM AGE_UNPIVOT
     ),
     
     DEDUCTED_AGE AS (
-      SELECT AGE_PROGRESS.*, GREATEST(NVL(SPC_DSV_DED_AMT, 0) + NVL(SPC_REB_DED_AMT, 0) + NVL(SPC_DEP_DED_AMT, 0) - NVL(PRIOR_POS, 0), 0) DED_LEFT
+      /* ALTER BY 20261221 16:55 ZHOUHONG.EX SELECT * 改为显式字段，逻辑不变。 */
+      SELECT OID
+          , COD_AZIENDA
+          , CUST_CODE
+          , COD_CONTO
+          , COD_DEST2
+          , CUST_HEAD_KEY
+          , COD_CATEGORIA
+          , SPC_DSV_DED_AMT
+          , SPC_REB_DED_AMT
+          , SPC_DEP_DED_AMT
+          , INS_COV_DAYS
+          , INS_UNCOV_RATIO
+          , RAW_AMT
+          , AGE_NO
+          , POS_AMT
+          , PRIOR_POS
+          , GREATEST(NVL(SPC_DSV_DED_AMT, 0) + NVL(SPC_REB_DED_AMT, 0) + NVL(SPC_DEP_DED_AMT, 0) - NVL(PRIOR_POS, 0), 0) DED_LEFT
           , GREATEST(NVL(RAW_AMT, 0), 0)
             - LEAST(GREATEST(NVL(RAW_AMT, 0), 0), GREATEST(NVL(SPC_DSV_DED_AMT, 0) + NVL(SPC_REB_DED_AMT, 0) + NVL(SPC_DEP_DED_AMT, 0) - NVL(PRIOR_POS, 0), 0)) ADJ_POS
         FROM AGE_PROGRESS
@@ -267,7 +314,20 @@ BEGIN
     ),
     /* 行内剩余正数再扣减跨行分到的负数，负数按各行剩余负数占比分摊。 */
     AGE_ALLOCATED AS (
-      SELECT R.*
+      /* ALTER BY 20261221 16:55 ZHOUHONG.EX SELECT * 改为显式字段，逻辑不变。 */
+      SELECT R.COD_AZIENDA
+          , R.CUST_HEAD_KEY
+          , R.COD_CONTO
+          , R.OID
+          , R.AGE_NO
+          , R.RESID_NEG
+          , R.SPC_DSV_DED_AMT
+          , R.SPC_REB_DED_AMT
+          , R.SPC_DEP_DED_AMT
+          , R.INS_COV_DAYS
+          , R.INS_UNCOV_RATIO
+          , R.ROW_ALLOC
+          , R.POS_LEFT
           , R.POS_LEFT - NVL(F.GRP_ALLOC * R.RESID_NEG / NULLIF(F.GRP_RESID, 0), 0) FINAL_AGE_POS
         FROM ROW_ALLOC R
         JOIN GROUP_FILL F
@@ -280,7 +340,21 @@ BEGIN
     
     
     AGE_INS_ADJ AS (
-      SELECT A.*
+      /* ALTER BY 20261221 16:55 ZHOUHONG.EX SELECT * 改为显式字段，逻辑不变。 */
+      SELECT A.COD_AZIENDA
+          , A.CUST_HEAD_KEY
+          , A.COD_CONTO
+          , A.OID
+          , A.AGE_NO
+          , A.RESID_NEG
+          , A.SPC_DSV_DED_AMT
+          , A.SPC_REB_DED_AMT
+          , A.SPC_DEP_DED_AMT
+          , A.INS_COV_DAYS
+          , A.INS_UNCOV_RATIO
+          , A.ROW_ALLOC
+          , A.POS_LEFT
+          , A.FINAL_AGE_POS
           , CASE WHEN AGE_NO = 1 AND NVL(INS_COV_DAYS, 0) > 0 THEN NVL(INS_UNCOV_RATIO, 1)
                  WHEN AGE_NO = 2 AND NVL(INS_COV_DAYS, 0) > 30 THEN NVL(INS_UNCOV_RATIO, 1)
                  WHEN AGE_NO = 3 AND NVL(INS_COV_DAYS, 0) > 90 THEN NVL(INS_UNCOV_RATIO, 1)
@@ -313,7 +387,31 @@ BEGIN
           , SUM(CASE WHEN AGE_NO = 14 THEN FINAL_AGE_POS ELSE 0 END) BD_BASE_14_AMT
           , SUM(CASE WHEN AGE_NO = 15 THEN FINAL_AGE_POS ELSE 0 END) BD_BASE_15_AMT
         FROM AGE_INS_ADJ GROUP BY OID, COD_CONTO
-    ) SELECT BASE_RESULT.*, BD_BASE_1_AMT + BD_BASE_2_AMT + BD_BASE_3_AMT + BD_BASE_4_AMT
+    )
+      /* ALTER BY 20261221 16:55 ZHOUHONG.EX SELECT * 改为显式字段，逻辑不变。 */
+      SELECT OID
+          , COD_CONTO
+          , SPC_DSV_DED_AMT
+          , SPC_REB_DED_AMT
+          , SPC_DEP_DED_AMT
+          , INS_COV_DAYS
+          , INS_UNCOV_RATIO
+          , BD_BASE_1_AMT
+          , BD_BASE_2_AMT
+          , BD_BASE_3_AMT
+          , BD_BASE_4_AMT
+          , BD_BASE_5_AMT
+          , BD_BASE_6_AMT
+          , BD_BASE_7_AMT
+          , BD_BASE_8_AMT
+          , BD_BASE_9_AMT
+          , BD_BASE_10_AMT
+          , BD_BASE_11_AMT
+          , BD_BASE_12_AMT
+          , BD_BASE_13_AMT
+          , BD_BASE_14_AMT
+          , BD_BASE_15_AMT
+          , BD_BASE_1_AMT + BD_BASE_2_AMT + BD_BASE_3_AMT + BD_BASE_4_AMT
               + BD_BASE_5_AMT + BD_BASE_6_AMT + BD_BASE_7_AMT + BD_BASE_8_AMT
               + BD_BASE_9_AMT + BD_BASE_10_AMT + BD_BASE_11_AMT + BD_BASE_12_AMT
               + BD_BASE_13_AMT + BD_BASE_14_AMT + BD_BASE_15_AMT BD_BASE_0_AMT
@@ -498,7 +596,32 @@ END;
     ),
     
     RATE_COMPANY_SOURCE AS (
-      SELECT A.*
+      /* ALTER BY 20261221 16:55 ZHOUHONG.EX SELECT * 改为显式字段，逻辑不变。 */
+      SELECT A.OID
+          , A.COD_AZIENDA
+          , A.COD_CONTO
+          , A.CUST_CODE
+          , A.COD_DEST2
+          , A.NATURE_L3_NAME
+          , A.GRP_SCOPE
+          , A.SPID_1_AMT
+          , A.BD_BASE_1_AMT
+          , A.BD_BASE_2_AMT
+          , A.BD_BASE_3_AMT
+          , A.BD_BASE_4_AMT
+          , A.BD_BASE_5_AMT
+          , A.BD_BASE_6_AMT
+          , A.BD_BASE_7_AMT
+          , A.BD_BASE_8_AMT
+          , A.BD_BASE_9_AMT
+          , A.BD_BASE_10_AMT
+          , A.BD_BASE_11_AMT
+          , A.BD_BASE_12_AMT
+          , A.BD_BASE_13_AMT
+          , A.BD_BASE_14_AMT
+          , A.BD_BASE_15_AMT
+          , A.INS_COV_DAYS
+          , A.INS_UNCOV_RATE
           , CASE
               WHEN EXISTS (
                     SELECT 1
@@ -649,7 +772,57 @@ END;
     /* 根据个别认定金额和规则比例计算1至15账龄坏账，投保未覆盖系数已在计提基数中体现。 */
     
     BAD_DEBT_CALCULATION AS (
-      SELECT CALCULATION_BASE.*
+      /* ALTER BY 20261221 16:55 ZHOUHONG.EX SELECT * 改为显式字段，逻辑不变。 */
+      SELECT OID
+          , COD_AZIENDA
+          , COD_CONTO
+          , CUST_CODE
+          , COD_DEST2
+          , NATURE_L3_NAME
+          , GRP_SCOPE
+          , SPID_1_AMT
+          , BD_BASE_1_AMT
+          , BD_BASE_2_AMT
+          , BD_BASE_3_AMT
+          , BD_BASE_4_AMT
+          , BD_BASE_5_AMT
+          , BD_BASE_6_AMT
+          , BD_BASE_7_AMT
+          , BD_BASE_8_AMT
+          , BD_BASE_9_AMT
+          , BD_BASE_10_AMT
+          , BD_BASE_11_AMT
+          , BD_BASE_12_AMT
+          , BD_BASE_13_AMT
+          , BD_BASE_14_AMT
+          , BD_BASE_15_AMT
+          , INS_COV_DAYS
+          , INS_UNCOV_RATE
+          , HAS_INDIVIDUAL
+          , INDIVIDUAL_1_AMT
+          , INDIVIDUAL_2_AMT
+          , INDIVIDUAL_3_AMT
+          , INDIVIDUAL_4_AMT
+          , INDIVIDUAL_5_AMT
+          , INDIVIDUAL_6_AMT
+          , INDIVIDUAL_7_AMT
+          , INDIVIDUAL_8_AMT
+          , INDIVIDUAL_9_AMT
+          , INDIVIDUAL_10_AMT
+          , INDIVIDUAL_11_AMT
+          , INDIVIDUAL_12_AMT
+          , INDIVIDUAL_13_AMT
+          , INDIVIDUAL_14_AMT
+          , INDIVIDUAL_15_AMT
+          , BD_RATIO_1
+          , BD_RATIO_2
+          , BD_RATIO_3
+          , BD_RATIO_4
+          , BD_RATIO_5
+          , BD_RATIO_6
+          , BD_RATIO_7
+          , BD_RATIO_8
+          , BD_RATIO_9
           , CASE WHEN HAS_INDIVIDUAL = 1 THEN INDIVIDUAL_1_AMT ELSE BD_BASE_1_AMT * NVL(BD_RATIO_1,0) END CALCULATED_1_AMT
           , CASE WHEN HAS_INDIVIDUAL = 1 THEN INDIVIDUAL_2_AMT ELSE BD_BASE_2_AMT * NVL(BD_RATIO_2,0) END CALCULATED_2_AMT
           , CASE WHEN HAS_INDIVIDUAL = 1 THEN INDIVIDUAL_3_AMT ELSE BD_BASE_3_AMT * NVL(BD_RATIO_3,0) END CALCULATED_3_AMT
@@ -771,7 +944,47 @@ BEGIN
     ),
     /* 合并预聚合结果：比例按公司+主户+科目正数基数计算、仅组内存在负数时才算，负数金额取本利润中心组内合计。源数据保持OID唯一且科目不跨组分摊。 */
     ALLOCATION_DATA AS (
-      SELECT BASE_DATA.*
+      /* ALTER BY 20261221 16:55 ZHOUHONG.EX SELECT * 改为显式字段，逻辑不变。 */
+      SELECT BASE_DATA.OID
+          , BASE_DATA.COD_AZIENDA
+          , BASE_DATA.CUST_CODE
+          , BASE_DATA.COD_CONTO
+          , BASE_DATA.COD_DEST2
+          , BASE_DATA.CUST_HEAD_KEY
+          , BASE_DATA.D_SALE_DEPT
+          , BASE_DATA.COD_AZI_CTP
+          , BASE_DATA.NATURE_L3_NAME
+          , BASE_DATA.BD_0_AMT
+          , BASE_DATA.BD_1_AMT
+          , BASE_DATA.BD_2_AMT
+          , BASE_DATA.BD_3_AMT
+          , BASE_DATA.BD_4_AMT
+          , BASE_DATA.BD_5_AMT
+          , BASE_DATA.BD_6_AMT
+          , BASE_DATA.BD_7_AMT
+          , BASE_DATA.BD_8_AMT
+          , BASE_DATA.BD_9_AMT
+          , BASE_DATA.BD_10_AMT
+          , BASE_DATA.BD_11_AMT
+          , BASE_DATA.BD_12_AMT
+          , BASE_DATA.BD_13_AMT
+          , BASE_DATA.BD_14_AMT
+          , BASE_DATA.BD_15_AMT
+          , BASE_DATA.SPID_1_AMT
+          , BASE_DATA.SPID_2_AMT
+          , BASE_DATA.SPID_3_AMT
+          , BASE_DATA.SPID_4_AMT
+          , BASE_DATA.SPID_5_AMT
+          , BASE_DATA.SPID_6_AMT
+          , BASE_DATA.SPID_7_AMT
+          , BASE_DATA.SPID_8_AMT
+          , BASE_DATA.SPID_9_AMT
+          , BASE_DATA.SPID_10_AMT
+          , BASE_DATA.SPID_11_AMT
+          , BASE_DATA.SPID_12_AMT
+          , BASE_DATA.SPID_13_AMT
+          , BASE_DATA.SPID_14_AMT
+          , BASE_DATA.SPID_15_AMT
           , CASE WHEN INDIVIDUAL_KEYS.COD_AZIENDA IS NULL THEN 0 ELSE 1 END HAS_INDIVIDUAL
           , NVL(KEY_TOTAL.POS_TOTAL, 0) POS_TOTAL
           , CASE WHEN BASE_DATA.BD_0_AMT > 0 AND KEY_TOTAL.NEG_CNT > 0

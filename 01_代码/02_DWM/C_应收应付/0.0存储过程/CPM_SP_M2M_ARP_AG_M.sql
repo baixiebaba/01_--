@@ -7,9 +7,9 @@
     /*******************************************************************************
     *                              存储过程说明
     *-----------------------------------------------------------------------------
-    * 最后更新时间：20261126 19:30
-    * 本次修改：ALTER BY 20261126 19:30 SHIQINGFENG.EX 新增
-    * 上次修改：
+    * 最后更新时间：20261221 16:55
+    * 本次修改：ALTER BY 20261221 16:55 ZHOUHONG.EX SELECT * 改为显式字段，逻辑不变。
+    * 上次修改：ALTER BY 20261126 19:30 SHIQINGFENG.EX 新增
     *
     * 过程名称  ：CPM_SP_M2M_ARP_AG_M
     * 功能描述  ：ARPM01往来账龄计算底稿平铺为ARPM02账龄结果表
@@ -17,6 +17,7 @@
     * 目标表    ：AW_MR9_ARPM02_000001
     *
     * 修改历史：
+    *   ALTER BY 20261221 16:55 ZHOUHONG.EX SELECT * 改为显式字段，逻辑不变。
     *   ALTER BY 20261126 19:30 SHIQINGFENG.EX 新增
     ******************************************************************************/
     V_SCENARIO       VARCHAR2(30);
@@ -354,7 +355,81 @@
     ),
     /* 按用户口径计算ORG来源本位币账龄金额；非ORG来源保留原始BCY供补充金额使用。 */
     CURRENT_SOURCE AS (
-      SELECT S.*
+      /* ALTER BY 20261221 16:55 ZHOUHONG.EX SELECT * 改为显式字段，逻辑不变。 */
+      SELECT S.OID
+          , S.COD_AZIENDA
+          , S.COD_CONTO
+          , S.COD_CATEGORIA
+          , S.SRC_DETAIL
+          , S.CUST_CODE
+          , S.CUST_NAME
+          , S.CUST_HEAD_CODE
+          , S.CUST_HEAD_NAME
+          , S.CUST_BRANCH_CODE
+          , S.CUST_BRANCH_NAME
+          , S.COD_AZI_CTP
+          , S.COUNTRY_CODE
+          , S.COUNTRY_NAME
+          , S.ACCT_SRC_CODE
+          , S.LE_AGE_FLAG
+          , S.IS_REC_LG
+          , S.ME_AGE_FLAG
+          , S.IS_REC_ME
+          , S.MB_AGE_FLAG
+          , S.IS_REC_MB
+          , S.GRP_SCOPE
+          , S.NATURE_L1_NAME
+          , S.NATURE_L2_NAME
+          , S.NATURE_L3_NAME
+          , S.D_CHANNEL
+          , S.D_CHANNEL_BU
+          , S.D_CC_CUSTGRP
+          , S.D_ONOFFLINE
+          , S.COD_DEST2
+          , S.COD_DEST3
+          , S.D_SALE_DEPT
+          , S.UFEE_UREB_FLAG
+          , S.ECLS_FLAG
+          , S.PAY_TERM_CODE
+          , S.PAY_TERM_DESC
+          , S.EXCHANGE_RATE_EVAL_FLAG
+          , S.TAX_RATE
+          , S.COD_VALUTA
+          , S.COD_VALUTA_ORIGINARIA
+          , S.BCY_0_AMT
+          , S.BCY_1_AMT
+          , S.BCY_2_AMT
+          , S.BCY_3_AMT
+          , S.BCY_4_AMT
+          , S.BCY_5_AMT
+          , S.BCY_6_AMT
+          , S.BCY_7_AMT
+          , S.BCY_8_AMT
+          , S.BCY_9_AMT
+          , S.BCY_10_AMT
+          , S.BCY_11_AMT
+          , S.BCY_12_AMT
+          , S.BCY_13_AMT
+          , S.BCY_14_AMT
+          , S.BCY_15_AMT
+          , S.QCY_0_AMT
+          , S.QCY_1_AMT
+          , S.QCY_2_AMT
+          , S.QCY_3_AMT
+          , S.QCY_4_AMT
+          , S.QCY_5_AMT
+          , S.QCY_6_AMT
+          , S.QCY_7_AMT
+          , S.QCY_8_AMT
+          , S.QCY_9_AMT
+          , S.QCY_10_AMT
+          , S.QCY_11_AMT
+          , S.QCY_12_AMT
+          , S.QCY_13_AMT
+          , S.QCY_14_AMT
+          , S.QCY_15_AMT
+          , S.TAX_FACTOR
+          , S.CONVERSION_FACTOR
           , CASE WHEN S.SRC_DETAIL LIKE 'ORG%'
                       AND S.LE_AGE_FLAG = 'CL'
                       AND S.IS_REC_LG = 'Y'
@@ -637,7 +712,99 @@
           , PAY_TERM_DESC
           , EXCHANGE_RATE_EVAL_FLAG
         FROM (
-          SELECT S.*
+          /* ALTER BY 20261221 16:55 ZHOUHONG.EX SELECT * 改为显式字段，逻辑不变。 */
+          SELECT S.OID
+              , S.COD_AZIENDA
+              , S.COD_CONTO
+              , S.COD_CATEGORIA
+              , S.SRC_DETAIL
+              , S.CUST_CODE
+              , S.CUST_NAME
+              , S.CUST_HEAD_CODE
+              , S.CUST_HEAD_NAME
+              , S.CUST_BRANCH_CODE
+              , S.CUST_BRANCH_NAME
+              , S.COD_AZI_CTP
+              , S.COUNTRY_CODE
+              , S.COUNTRY_NAME
+              , S.ACCT_SRC_CODE
+              , S.LE_AGE_FLAG
+              , S.IS_REC_LG
+              , S.ME_AGE_FLAG
+              , S.IS_REC_ME
+              , S.MB_AGE_FLAG
+              , S.IS_REC_MB
+              , S.GRP_SCOPE
+              , S.NATURE_L1_NAME
+              , S.NATURE_L2_NAME
+              , S.NATURE_L3_NAME
+              , S.D_CHANNEL
+              , S.D_CHANNEL_BU
+              , S.D_CC_CUSTGRP
+              , S.D_ONOFFLINE
+              , S.COD_DEST2
+              , S.COD_DEST3
+              , S.D_SALE_DEPT
+              , S.UFEE_UREB_FLAG
+              , S.ECLS_FLAG
+              , S.PAY_TERM_CODE
+              , S.PAY_TERM_DESC
+              , S.EXCHANGE_RATE_EVAL_FLAG
+              , S.TAX_RATE
+              , S.COD_VALUTA
+              , S.COD_VALUTA_ORIGINARIA
+              , S.BCY_0_AMT
+              , S.BCY_1_AMT
+              , S.BCY_2_AMT
+              , S.BCY_3_AMT
+              , S.BCY_4_AMT
+              , S.BCY_5_AMT
+              , S.BCY_6_AMT
+              , S.BCY_7_AMT
+              , S.BCY_8_AMT
+              , S.BCY_9_AMT
+              , S.BCY_10_AMT
+              , S.BCY_11_AMT
+              , S.BCY_12_AMT
+              , S.BCY_13_AMT
+              , S.BCY_14_AMT
+              , S.BCY_15_AMT
+              , S.QCY_0_AMT
+              , S.QCY_1_AMT
+              , S.QCY_2_AMT
+              , S.QCY_3_AMT
+              , S.QCY_4_AMT
+              , S.QCY_5_AMT
+              , S.QCY_6_AMT
+              , S.QCY_7_AMT
+              , S.QCY_8_AMT
+              , S.QCY_9_AMT
+              , S.QCY_10_AMT
+              , S.QCY_11_AMT
+              , S.QCY_12_AMT
+              , S.QCY_13_AMT
+              , S.QCY_14_AMT
+              , S.QCY_15_AMT
+              , S.TAX_FACTOR
+              , S.CONVERSION_FACTOR
+              , S.CALC_BCY_0_AMT
+              , S.CALC_BCY_1_AMT
+              , S.CALC_BCY_2_AMT
+              , S.CALC_BCY_3_AMT
+              , S.CALC_BCY_4_AMT
+              , S.CALC_BCY_5_AMT
+              , S.CALC_BCY_6_AMT
+              , S.CALC_BCY_7_AMT
+              , S.CALC_BCY_8_AMT
+              , S.CALC_BCY_9_AMT
+              , S.CALC_BCY_10_AMT
+              , S.CALC_BCY_11_AMT
+              , S.CALC_BCY_12_AMT
+              , S.CALC_BCY_13_AMT
+              , S.CALC_BCY_14_AMT
+              , S.CALC_BCY_15_AMT
+              , S.CALC_CLOSING_RATE_BCY_AMT
+              , S.CALC_POSTING_RATE_BCY_AMT
               , ROW_NUMBER() OVER (
                     PARTITION BY S.COD_AZIENDA
                                 , S.COD_CONTO
@@ -854,7 +1021,12 @@
     
     
     ZTSO04_TARGET AS (
-      SELECT T.*
+      /* ALTER BY 20261221 16:55 ZHOUHONG.EX SELECT * 改为显式字段，逻辑不变。 */
+      SELECT T.COD_AZIENDA
+          , T.CUST_CODE
+          , T.COD_DEST2
+          , T.SHP_NINV_AMT
+          , T.RET_NTRF_AMT
           , CASE
                 WHEN EXISTS (
                       SELECT 1
@@ -975,7 +1147,96 @@
           , G.SHP_NINV_AMT
           , G.RET_NTRF_AMT
         FROM (
-              SELECT M.*
+              /* ALTER BY 20261221 16:55 ZHOUHONG.EX SELECT * 改为显式字段，逻辑不变。 */
+              SELECT M.OID
+                  , M.COD_SCENARIO
+                  , M.COD_PERIODO
+                  , M.COD_AZIENDA
+                  , M.COD_CONTO
+                  , M.COD_CATEGORIA
+                  , M.D_ADJ_TYPE
+                  , M.SRC_DETAIL
+                  , M.CUST_CODE
+                  , M.CUST_NAME
+                  , M.CUST_HEAD_CODE
+                  , M.CUST_HEAD_NAME
+                  , M.CUST_BRANCH_CODE
+                  , M.CUST_BRANCH_NAME
+                  , M.COD_AZI_CTP
+                  , M.COUNTRY_CODE
+                  , M.COUNTRY_NAME
+                  , M.ACCT_SRC_CODE
+                  , M.LE_AGE_FLAG
+                  , M.IS_REC_LG
+                  , M.ME_AGE_FLAG
+                  , M.IS_REC_ME
+                  , M.MB_AGE_FLAG
+                  , M.IS_REC_MB
+                  , M.GRP_SCOPE
+                  , M.D_CHANNEL
+                  , M.D_ONOFFLINE
+                  , M.COD_DEST2
+                  , M.COD_DEST3
+                  , M.D_SALE_DEPT
+                  , M.COD_VALUTA
+                  , M.COD_VALUTA_ORIGINARIA
+                  , M.BCY_0_AMT
+                  , M.BCY_1_AMT
+                  , M.BCY_2_AMT
+                  , M.BCY_3_AMT
+                  , M.BCY_4_AMT
+                  , M.BCY_5_AMT
+                  , M.BCY_6_AMT
+                  , M.BCY_7_AMT
+                  , M.BCY_8_AMT
+                  , M.BCY_9_AMT
+                  , M.BCY_10_AMT
+                  , M.BCY_11_AMT
+                  , M.BCY_12_AMT
+                  , M.BCY_13_AMT
+                  , M.BCY_14_AMT
+                  , M.BCY_15_AMT
+                  , M.QCY_0_AMT
+                  , M.QCY_1_AMT
+                  , M.QCY_2_AMT
+                  , M.QCY_3_AMT
+                  , M.QCY_4_AMT
+                  , M.QCY_5_AMT
+                  , M.QCY_6_AMT
+                  , M.QCY_7_AMT
+                  , M.QCY_8_AMT
+                  , M.QCY_9_AMT
+                  , M.QCY_10_AMT
+                  , M.QCY_11_AMT
+                  , M.QCY_12_AMT
+                  , M.QCY_13_AMT
+                  , M.QCY_14_AMT
+                  , M.QCY_15_AMT
+                  , M.PAY_TERM_CODE
+                  , M.PAY_TERM_DESC
+                  , M.NATURE_L1_NAME
+                  , M.NATURE_L2_NAME
+                  , M.NATURE_L3_NAME
+                  , M.CLOSING_RATE_BCY_AMT
+                  , M.POSTING_RATE_BCY_AMT
+                  , M.EXCHANGE_RATE_EVAL_FLAG
+                  , M.SYSTEM_SRC
+                  , M.TH_FX_EVAL_AMT
+                  , M.CURRENCY_ACCT_DETAIL
+                  , M.ADJ_REB_AMT
+                  , M.ADJ_RET_AMT
+                  , M.PROVENIENZA
+                  , M.USERUPD
+                  , M.DATEUPD
+                  , M.EN_VERSION
+                  , M.TAX_RATE
+                  , M.UFEE_UREB_FLAG
+                  , M.ECLS_FLAG
+                  , M.ACCT_REC_CODE
+                  , M.ACCT_MAP_CODE
+                  , M.D_TOV_CHAN
+                  , M.D_CC_CUSTGRP
+                  , M.D_CHANNEL_BU
                   , ROW_NUMBER() OVER (
                         PARTITION BY M.COD_AZIENDA
                                     , M.CUST_CODE
@@ -1004,7 +1265,65 @@
     
     
     CURRENT_AGG AS (
-      SELECT A.*
+      /* ALTER BY 20261221 16:55 ZHOUHONG.EX SELECT * 改为显式字段，逻辑不变。 */
+      SELECT A.COD_AZIENDA
+          , A.COD_CONTO
+          , A.CUST_CODE
+          , A.COD_DEST2
+          , A.NATURE_L1_NAME
+          , A.NATURE_L2_NAME
+          , A.NATURE_L3_NAME
+          , A.ORG_BCY_0_AMT
+          , A.CALC_BCY_0_AMT
+          , A.ORG_BCY_1_AMT
+          , A.CALC_BCY_1_AMT
+          , A.ORG_BCY_2_AMT
+          , A.CALC_BCY_2_AMT
+          , A.ORG_BCY_3_AMT
+          , A.CALC_BCY_3_AMT
+          , A.ORG_BCY_4_AMT
+          , A.CALC_BCY_4_AMT
+          , A.ORG_BCY_5_AMT
+          , A.CALC_BCY_5_AMT
+          , A.ORG_BCY_6_AMT
+          , A.CALC_BCY_6_AMT
+          , A.ORG_BCY_7_AMT
+          , A.CALC_BCY_7_AMT
+          , A.ORG_BCY_8_AMT
+          , A.CALC_BCY_8_AMT
+          , A.ORG_BCY_9_AMT
+          , A.CALC_BCY_9_AMT
+          , A.ORG_BCY_10_AMT
+          , A.CALC_BCY_10_AMT
+          , A.ORG_BCY_11_AMT
+          , A.CALC_BCY_11_AMT
+          , A.ORG_BCY_12_AMT
+          , A.CALC_BCY_12_AMT
+          , A.ORG_BCY_13_AMT
+          , A.CALC_BCY_13_AMT
+          , A.ORG_BCY_14_AMT
+          , A.CALC_BCY_14_AMT
+          , A.ORG_BCY_15_AMT
+          , A.CALC_BCY_15_AMT
+          , A.ORG_QCY_0_AMT
+          , A.ORG_QCY_1_AMT
+          , A.ORG_QCY_2_AMT
+          , A.ORG_QCY_3_AMT
+          , A.ORG_QCY_4_AMT
+          , A.ORG_QCY_5_AMT
+          , A.ORG_QCY_6_AMT
+          , A.ORG_QCY_7_AMT
+          , A.ORG_QCY_8_AMT
+          , A.ORG_QCY_9_AMT
+          , A.ORG_QCY_10_AMT
+          , A.ORG_QCY_11_AMT
+          , A.ORG_QCY_12_AMT
+          , A.ORG_QCY_13_AMT
+          , A.ORG_QCY_14_AMT
+          , A.ORG_QCY_15_AMT
+          , A.CLOSING_RATE_BCY_AMT
+          , A.POSTING_RATE_BCY_AMT
+          , A.CURRENCY_ACCT_DETAIL
           , NVL(B.OVERDUE_AMT, 0) AS OVERDUE_AMT
           , NVL(B.INV_SAMPLE_AMT, 0) AS INV_SAMPLE_AMT
           , NVL(B.EPAY_AMT, 0) AS EPAY_AMT
@@ -1314,9 +1633,82 @@
           , NVL(A.POSTING_RATE_BCY_AMT, 0) AS POSTING_RATE_BCY_AMT
         FROM ALL_KEYS K
         INNER JOIN (
-          SELECT D.*
+          /* ALTER BY 20261221 16:55 ZHOUHONG.EX SELECT * 改为显式字段，逻辑不变。 */
+          SELECT D.PRIORITY
+              , D.COD_AZIENDA
+              , D.COD_CONTO
+              , D.COD_CATEGORIA
+              , D.CUST_CODE
+              , D.CUST_NAME
+              , D.CUST_HEAD_CODE
+              , D.CUST_HEAD_NAME
+              , D.CUST_BRANCH_CODE
+              , D.CUST_BRANCH_NAME
+              , D.COD_AZI_CTP
+              , D.COUNTRY_CODE
+              , D.COUNTRY_NAME
+              , D.LE_AGE_FLAG
+              , D.IS_REC_LG
+              , D.ME_AGE_FLAG
+              , D.IS_REC_ME
+              , D.MB_AGE_FLAG
+              , D.IS_REC_MB
+              , D.GRP_SCOPE
+              , D.NATURE_L1_NAME
+              , D.NATURE_L2_NAME
+              , D.NATURE_L3_NAME
+              , D.D_CHANNEL
+              , D.D_CHANNEL_BU
+              , D.D_CC_CUSTGRP
+              , D.D_ONOFFLINE
+              , D.COD_DEST2
+              , D.COD_DEST3
+              , D.D_SALE_DEPT
+              , D.TAX_RATE
+              , D.COD_VALUTA
+              , D.COD_VALUTA_ORIGINARIA
+              , D.PAY_TERM_CODE
+              , D.PAY_TERM_DESC
+              , D.EXCHANGE_RATE_EVAL_FLAG
+              , D.RN
             FROM (
-              SELECT C.*
+              /* ALTER BY 20261221 16:55 ZHOUHONG.EX SELECT * 改为显式字段，逻辑不变。 */
+              SELECT C.PRIORITY
+                  , C.COD_AZIENDA
+                  , C.COD_CONTO
+                  , C.COD_CATEGORIA
+                  , C.CUST_CODE
+                  , C.CUST_NAME
+                  , C.CUST_HEAD_CODE
+                  , C.CUST_HEAD_NAME
+                  , C.CUST_BRANCH_CODE
+                  , C.CUST_BRANCH_NAME
+                  , C.COD_AZI_CTP
+                  , C.COUNTRY_CODE
+                  , C.COUNTRY_NAME
+                  , C.LE_AGE_FLAG
+                  , C.IS_REC_LG
+                  , C.ME_AGE_FLAG
+                  , C.IS_REC_ME
+                  , C.MB_AGE_FLAG
+                  , C.IS_REC_MB
+                  , C.GRP_SCOPE
+                  , C.NATURE_L1_NAME
+                  , C.NATURE_L2_NAME
+                  , C.NATURE_L3_NAME
+                  , C.D_CHANNEL
+                  , C.D_CHANNEL_BU
+                  , C.D_CC_CUSTGRP
+                  , C.D_ONOFFLINE
+                  , C.COD_DEST2
+                  , C.COD_DEST3
+                  , C.D_SALE_DEPT
+                  , C.TAX_RATE
+                  , C.COD_VALUTA
+                  , C.COD_VALUTA_ORIGINARIA
+                  , C.PAY_TERM_CODE
+                  , C.PAY_TERM_DESC
+                  , C.EXCHANGE_RATE_EVAL_FLAG
                   , ROW_NUMBER() OVER (
                         PARTITION BY C.COD_AZIENDA
                                     , C.COD_CONTO

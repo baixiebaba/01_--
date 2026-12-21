@@ -7,9 +7,9 @@ CREATE OR REPLACE PROCEDURE CPM_SP_D2M_ARP_M(
   /*******************************************************************************
    *                              存储过程说明
    *-----------------------------------------------------------------------------
-   * 最后更新时间：20261203 14:10
-   * 本次修改：ALTER BY 20261203 14:10 SHIQINGFENG.EX 出库退货取数限定公司范围，6752只取出库、26%只取退货。
-   * 上次修改：ALTER BY 20261126 19:30 SHIQINGFENG.EX 新增
+   * 最后更新时间：20261221 16:55
+   * 本次修改：ALTER BY 20261221 16:55 ZHOUHONG.EX SELECT * 改为显式字段，逻辑不变。
+   * 上次修改：ALTER BY 20261203 14:10 SHIQINGFENG.EX 出库退货取数限定公司范围，6752只取出库、26%只取退货。
    *
    * 过程名称  ：CPM_SP_D2M_ARP_M
    * 功能描述  ：DWD->DWM往来账龄数据抽取
@@ -17,6 +17,7 @@ CREATE OR REPLACE PROCEDURE CPM_SP_D2M_ARP_M(
    * 目标表    ：AW_MR9_ARPM01_000001
    *
    * 修改历史：
+   *   ALTER BY 20261221 16:55 ZHOUHONG.EX SELECT * 改为显式字段，逻辑不变。
    *   ALTER BY 20261203 14:10 SHIQINGFENG.EX 出库退货取数限定公司范围，6752只取出库、26%只取退货。
    *   ALTER BY 20261126 19:30 SHIQINGFENG.EX 新增
    *******************************************************************************/
@@ -596,7 +597,31 @@ BEGIN
   ),
   /* 渠道分组映射：批次1→2→3→4顺序回退，全部未命中取默认零售-传统零售。 */
   M01_NF AS (
-    SELECT B.*
+    /* ALTER BY 20261221 16:55 ZHOUHONG.EX SELECT * 改为显式字段，逻辑不变。 */
+    SELECT B.COD_AZIENDA
+         , B.CUST_CODE
+         , B.CUST_KEY
+         , B.CUST_NAME
+         , B.CUST_HEAD_CODE
+         , B.CUST_HEAD_NAME
+         , B.COD_AZI_CTP
+         , B.COD_CONTO
+         , B.D_CHANNEL
+         , B.D_CHANNEL_BU
+         , B.SRC_COD_DEST2
+         , B.SRC_COD_DEST3
+         , B.SRC_D_SALE_DEPT
+         , B.SRC_SYSTEM
+         , B.MATERIAL_GROUP_CODE
+         , B.COD_VALUTA
+         , B.COD_VALUTA_ORIGINARIA
+         , B.BCY_REV
+         , B.ORG_REV
+         , B.D_ADJ_TYPE
+         , B.CHANNEL_L1_CODE
+         , B.CHANNEL_L2_CODE
+         , B.COUNTRY_CODE
+         , B.COMPANY_SCOPE
          , NVL(NVL(NVL(F1.ONOFFLINE_CODE, F2.ONOFFLINE_CODE), NVL(F3.ONOFFLINE_CODE, F4.ONOFFLINE_CODE)), '020_OFF_002') AS D_ONOFFLINE
       FROM M01_BASE B
       LEFT JOIN NF_MAPPING_RULE F1
@@ -617,7 +642,32 @@ BEGIN
   ),
   /* 利润中心映射：公司+渠道分组 → 按公司 → 按源利润中心 → 公司+物料组 → 原利润中心顺序回退。 */
   M01_PROFIT AS (
-    SELECT N.*
+    /* ALTER BY 20261221 16:55 ZHOUHONG.EX SELECT * 改为显式字段，逻辑不变。 */
+    SELECT N.COD_AZIENDA
+         , N.CUST_CODE
+         , N.CUST_KEY
+         , N.CUST_NAME
+         , N.CUST_HEAD_CODE
+         , N.CUST_HEAD_NAME
+         , N.COD_AZI_CTP
+         , N.COD_CONTO
+         , N.D_CHANNEL
+         , N.D_CHANNEL_BU
+         , N.SRC_COD_DEST2
+         , N.SRC_COD_DEST3
+         , N.SRC_D_SALE_DEPT
+         , N.SRC_SYSTEM
+         , N.MATERIAL_GROUP_CODE
+         , N.COD_VALUTA
+         , N.COD_VALUTA_ORIGINARIA
+         , N.BCY_REV
+         , N.ORG_REV
+         , N.D_ADJ_TYPE
+         , N.CHANNEL_L1_CODE
+         , N.CHANNEL_L2_CODE
+         , N.COUNTRY_CODE
+         , N.COMPANY_SCOPE
+         , N.D_ONOFFLINE
          , NVL(NVL(P1.PROFITCENTER_CODE, R1.PROFITCENTER_CODE), NVL(R2.PROFITCENTER_CODE, NVL(P6.PROFITCENTER_CODE, N.SRC_COD_DEST2))) AS COD_DEST2
       FROM M01_NF N
       LEFT JOIN PROFIT_RULE_M1 P1
@@ -792,9 +842,157 @@ BEGIN
          , SYSTEM_SRC
          , D_ADJ_TYPE
       FROM (
-        SELECT * FROM DWD_STANDARD
+        /* ALTER BY 20261221 16:55 ZHOUHONG.EX SELECT * 改为显式字段，逻辑不变。 */
+        SELECT COD_SCENARIO
+             , COD_PERIODO
+             , COD_AZIENDA
+             , COD_CATEGORIA
+             , SRC_DETAIL
+             , CUST_CODE
+             , CUST_NAME
+             , CUST_HEAD_CODE
+             , CUST_HEAD_NAME
+             , CUST_BRANCH_CODE
+             , CUST_BRANCH_NAME
+             , COD_AZI_CTP
+             , COUNTRY_CODE
+             , COUNTRY_NAME
+             , ACCT_SRC_CODE
+             , ACCT_REC_CODE
+             , ACCT_MAP_CODE
+             , LE_AGE_FLAG
+             , ME_AGE_FLAG
+             , MB_AGE_FLAG
+             , GRP_SCOPE
+             , D_CHANNEL
+             , D_CHANNEL_BU
+             , D_CC_CUSTGRP
+             , D_ONOFFLINE
+             , COD_DEST2
+             , COD_DEST3
+             , D_SALE_DEPT
+             , NATURE_L1_NAME
+             , NATURE_L2_NAME
+             , NATURE_L3_NAME
+             , UFEE_UREB_FLAG
+             , ECLS_FLAG
+             , PAY_TERM_CODE
+             , PAY_TERM_DESC
+             , EXCHANGE_RATE_EVAL_FLAG
+             , TAX_RATE
+             , COD_VALUTA
+             , COD_VALUTA_ORIGINARIA
+             , BCY_0_AMT
+             , BCY_1_AMT
+             , BCY_2_AMT
+             , BCY_3_AMT
+             , BCY_4_AMT
+             , BCY_5_AMT
+             , BCY_6_AMT
+             , BCY_7_AMT
+             , BCY_8_AMT
+             , BCY_9_AMT
+             , BCY_10_AMT
+             , BCY_11_AMT
+             , BCY_12_AMT
+             , BCY_13_AMT
+             , BCY_14_AMT
+             , BCY_15_AMT
+             , QCY_0_AMT
+             , QCY_1_AMT
+             , QCY_2_AMT
+             , QCY_3_AMT
+             , QCY_4_AMT
+             , QCY_5_AMT
+             , QCY_6_AMT
+             , QCY_7_AMT
+             , QCY_8_AMT
+             , QCY_9_AMT
+             , QCY_10_AMT
+             , QCY_11_AMT
+             , QCY_12_AMT
+             , QCY_13_AMT
+             , QCY_14_AMT
+             , QCY_15_AMT
+             , SYSTEM_SRC
+             , D_ADJ_TYPE
+        FROM DWD_STANDARD
         UNION ALL
-        SELECT * FROM M01_FACT
+        /* ALTER BY 20261221 16:55 ZHOUHONG.EX SELECT * 改为显式字段，逻辑不变。 */
+        SELECT COD_SCENARIO
+             , COD_PERIODO
+             , COD_AZIENDA
+             , COD_CATEGORIA
+             , SRC_DETAIL
+             , CUST_CODE
+             , CUST_NAME
+             , CUST_HEAD_CODE
+             , CUST_HEAD_NAME
+             , CUST_BRANCH_CODE
+             , CUST_BRANCH_NAME
+             , COD_AZI_CTP
+             , COUNTRY_CODE
+             , COUNTRY_NAME
+             , ACCT_SRC_CODE
+             , ACCT_REC_CODE
+             , ACCT_MAP_CODE
+             , LE_AGE_FLAG
+             , ME_AGE_FLAG
+             , MB_AGE_FLAG
+             , GRP_SCOPE
+             , D_CHANNEL
+             , D_CHANNEL_BU
+             , D_CC_CUSTGRP
+             , D_ONOFFLINE
+             , COD_DEST2
+             , COD_DEST3
+             , D_SALE_DEPT
+             , NATURE_L1_NAME
+             , NATURE_L2_NAME
+             , NATURE_L3_NAME
+             , UFEE_UREB_FLAG
+             , ECLS_FLAG
+             , PAY_TERM_CODE
+             , PAY_TERM_DESC
+             , EXCHANGE_RATE_EVAL_FLAG
+             , TAX_RATE
+             , COD_VALUTA
+             , COD_VALUTA_ORIGINARIA
+             , BCY_0_AMT
+             , BCY_1_AMT
+             , BCY_2_AMT
+             , BCY_3_AMT
+             , BCY_4_AMT
+             , BCY_5_AMT
+             , BCY_6_AMT
+             , BCY_7_AMT
+             , BCY_8_AMT
+             , BCY_9_AMT
+             , BCY_10_AMT
+             , BCY_11_AMT
+             , BCY_12_AMT
+             , BCY_13_AMT
+             , BCY_14_AMT
+             , BCY_15_AMT
+             , QCY_0_AMT
+             , QCY_1_AMT
+             , QCY_2_AMT
+             , QCY_3_AMT
+             , QCY_4_AMT
+             , QCY_5_AMT
+             , QCY_6_AMT
+             , QCY_7_AMT
+             , QCY_8_AMT
+             , QCY_9_AMT
+             , QCY_10_AMT
+             , QCY_11_AMT
+             , QCY_12_AMT
+             , QCY_13_AMT
+             , QCY_14_AMT
+             , QCY_15_AMT
+             , SYSTEM_SRC
+             , D_ADJ_TYPE
+        FROM M01_FACT
       )
      GROUP BY COD_SCENARIO, COD_PERIODO, COD_AZIENDA, COD_CATEGORIA, SRC_DETAIL
             , CUST_CODE, CUST_NAME, CUST_HEAD_CODE, CUST_HEAD_NAME
@@ -1117,7 +1315,50 @@ BEGIN
   MERGE INTO AW_MR9_ARPM01_000001 T
   USING (
     WITH TARGET_FACT AS (
-    SELECT *
+    /* ALTER BY 20261221 16:55 ZHOUHONG.EX SELECT * 改为显式字段，逻辑不变。 */
+    SELECT OID
+         , COD_SCENARIO
+         , COD_PERIODO
+         , COD_AZIENDA
+         , COD_CATEGORIA
+         , SRC_DETAIL
+         , CUST_CODE
+         , CUST_NAME
+         , CUST_HEAD_CODE
+         , CUST_HEAD_NAME
+         , CUST_BRANCH_CODE
+         , CUST_BRANCH_NAME
+         , CUST_KEY
+         , COD_AZI_CTP
+         , COUNTRY_CODE
+         , COUNTRY_NAME
+         , ACCT_SRC_CODE
+         , ACCT_REC_CODE
+         , ACCT_MAP_CODE
+         , D_CHANNEL
+         , D_ONOFFLINE
+         , COD_DEST2
+         , COD_DEST3
+         , D_SALE_DEPT
+         , NATURE_L1_NAME
+         , NATURE_L2_NAME
+         , NATURE_L3_NAME
+         , UFEE_UREB_FLAG
+         , ECLS_FLAG
+         , PAY_TERM_CODE
+         , PAY_TERM_DESC
+         , EXCHANGE_RATE_EVAL_FLAG
+         , TAX_RATE
+         , COD_VALUTA
+         , COD_VALUTA_ORIGINARIA
+         , SYSTEM_SRC
+         , D_ADJ_TYPE
+         , PROVENIENZA
+         , MANDT
+         , BCY_0_AMT
+         , LE_BCY_AMT
+         , ME_BCY_AMT
+         , MB_BCY_AMT
       FROM
         (
           SELECT A.OID
@@ -1253,7 +1494,50 @@ BEGIN
          )
     ),
     REC_FLAG_FACT AS (
-      SELECT F.*
+      /* ALTER BY 20261221 16:55 ZHOUHONG.EX SELECT * 改为显式字段，逻辑不变。 */
+      SELECT F.OID
+           , F.COD_SCENARIO
+           , F.COD_PERIODO
+           , F.COD_AZIENDA
+           , F.COD_CATEGORIA
+           , F.SRC_DETAIL
+           , F.CUST_CODE
+           , F.CUST_NAME
+           , F.CUST_HEAD_CODE
+           , F.CUST_HEAD_NAME
+           , F.CUST_BRANCH_CODE
+           , F.CUST_BRANCH_NAME
+           , F.CUST_KEY
+           , F.COD_AZI_CTP
+           , F.COUNTRY_CODE
+           , F.COUNTRY_NAME
+           , F.ACCT_SRC_CODE
+           , F.ACCT_REC_CODE
+           , F.ACCT_MAP_CODE
+           , F.D_CHANNEL
+           , F.D_ONOFFLINE
+           , F.COD_DEST2
+           , F.COD_DEST3
+           , F.D_SALE_DEPT
+           , F.NATURE_L1_NAME
+           , F.NATURE_L2_NAME
+           , F.NATURE_L3_NAME
+           , F.UFEE_UREB_FLAG
+           , F.ECLS_FLAG
+           , F.PAY_TERM_CODE
+           , F.PAY_TERM_DESC
+           , F.EXCHANGE_RATE_EVAL_FLAG
+           , F.TAX_RATE
+           , F.COD_VALUTA
+           , F.COD_VALUTA_ORIGINARIA
+           , F.SYSTEM_SRC
+           , F.D_ADJ_TYPE
+           , F.PROVENIENZA
+           , F.MANDT
+           , F.BCY_0_AMT
+           , F.LE_BCY_AMT
+           , F.ME_BCY_AMT
+           , F.MB_BCY_AMT
            , CASE WHEN F.SRC_DETAIL LIKE '%XH%'
                     THEN 'N'
                   WHEN F.SRC_DETAIL LIKE 'ORG%'
