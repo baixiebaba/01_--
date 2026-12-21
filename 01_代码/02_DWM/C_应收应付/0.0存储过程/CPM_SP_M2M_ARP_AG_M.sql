@@ -7,9 +7,9 @@
     /*******************************************************************************
     *                              存储过程说明
     *-----------------------------------------------------------------------------
-    * 最后更新时间：20261221 16:55
-    * 本次修改：ALTER BY 20261221 16:55 ZHOUHONG.EX SELECT * 改为显式字段，逻辑不变。
-    * 上次修改：ALTER BY 20261126 19:30 SHIQINGFENG.EX 新增
+    * 最后更新时间：20261221 17:31
+    * 本次修改：ALTER BY 20261221 17:31 ZHOUHONG.EX 补改 RESULT_FACT 的 R.* 为显式字段，逻辑不变。
+    * 上次修改：ALTER BY 20261221 16:55 ZHOUHONG.EX SELECT * 改为显式字段，逻辑不变。
     *
     * 过程名称  ：CPM_SP_M2M_ARP_AG_M
     * 功能描述  ：ARPM01往来账龄计算底稿平铺为ARPM02账龄结果表
@@ -17,6 +17,7 @@
     * 目标表    ：AW_MR9_ARPM02_000001
     *
     * 修改历史：
+    *   ALTER BY 20261221 17:31 ZHOUHONG.EX 补改 RESULT_FACT 的 R.* 为显式字段，逻辑不变。
     *   ALTER BY 20261221 16:55 ZHOUHONG.EX SELECT * 改为显式字段，逻辑不变。
     *   ALTER BY 20261126 19:30 SHIQINGFENG.EX 新增
     ******************************************************************************/
@@ -1936,8 +1937,118 @@
     )
     /* 结果集按当前批次业务键查找已被界面修改的 INPUT_DEFORM 行。 */
     /* 由于本过程生成的 OID 使用 NEWID()，重跑时必须从目标表复用人工行原有 OID。 */
+    /* ALTER BY 20261221 17:31 ZHOUHONG.EX R.* 改为显式字段，逻辑不变。 */
     SELECT NVL(M.OID, NEWID()) AS OID
-        , R.*
+        , R.COD_SCENARIO
+          , R.COD_PERIODO
+          , R.COD_AZIENDA
+          , R.COD_CONTO
+          , R.COD_CATEGORIA
+          , R.CUST_CODE
+          , R.CUST_NAME
+          , R.CUST_HEAD_CODE
+          , R.CUST_HEAD_NAME
+          , R.CUST_BRANCH_CODE
+          , R.CUST_BRANCH_NAME
+          , R.COD_AZI_CTP
+          , R.COUNTRY_CODE
+          , R.COUNTRY_NAME
+          , R.LE_AGE_FLAG
+          , R.IS_REC_LG
+          , R.ME_AGE_FLAG
+          , R.IS_REC_ME
+          , R.MB_AGE_FLAG
+          , R.IS_REC_MB
+          , R.GRP_SCOPE
+          , R.NATURE_L1_NAME
+          , R.NATURE_L2_NAME
+          , R.NATURE_L3_NAME
+          , R.D_CHANNEL
+          , R.D_CHANNEL_BU
+          , R.D_CC_CUSTGRP
+          , R.D_ONOFFLINE
+          , R.COD_DEST2
+          , R.COD_DEST3
+          , R.D_SALE_DEPT
+          , R.TAX_RATE
+          , R.COD_VALUTA
+          , R.COD_VALUTA_ORIGINARIA
+          , R.BY_BCY_0_AMT
+          , R.LM_BCY_0_AMT
+          , R.BCY_0_AMT
+          , R.BCY_1_AMT
+          , R.BCY_2_AMT
+          , R.BCY_3_AMT
+          , R.BCY_4_AMT
+          , R.BCY_5_AMT
+          , R.BCY_6_AMT
+          , R.BCY_7_AMT
+          , R.BCY_8_AMT
+          , R.BCY_9_AMT
+          , R.BCY_10_AMT
+          , R.BCY_11_AMT
+          , R.BCY_12_AMT
+          , R.BCY_13_AMT
+          , R.BCY_14_AMT
+          , R.BCY_15_AMT
+          , R.QCY_0_AMT
+          , R.QCY_1_AMT
+          , R.QCY_2_AMT
+          , R.QCY_3_AMT
+          , R.QCY_4_AMT
+          , R.QCY_5_AMT
+          , R.QCY_6_AMT
+          , R.QCY_7_AMT
+          , R.QCY_8_AMT
+          , R.QCY_9_AMT
+          , R.QCY_10_AMT
+          , R.QCY_11_AMT
+          , R.QCY_12_AMT
+          , R.QCY_13_AMT
+          , R.QCY_14_AMT
+          , R.QCY_15_AMT
+          , R.SHP_NINV_AMT
+          , R.RET_NTRF_AMT
+          , R.BCY_ADJ_INCL_1_AMT
+          , R.BCY_ADJ_INCL_2_AMT
+          , R.BCY_ADJ_INCL_3_AMT
+          , R.BCY_ADJ_INCL_4_AMT
+          , R.BCY_ADJ_INCL_5_AMT
+          , R.BCY_ADJ_INCL_6_AMT
+          , R.BCY_ADJ_INCL_7_AMT
+          , R.BCY_ADJ_INCL_8_AMT
+          , R.BCY_ADJ_INCL_9_AMT
+          , R.BCY_ADJ_INCL_10_AMT
+          , R.BCY_ADJ_INCL_11_AMT
+          , R.BCY_ADJ_INCL_12_AMT
+          , R.BCY_ADJ_INCL_13_AMT
+          , R.BCY_ADJ_INCL_14_AMT
+          , R.BCY_ADJ_INCL_15_AMT
+          , R.BCY_ADJ_EXCL_0_AMT
+          , R.OVERDUE_0_AMT
+          , R.OVERDUE_1_AMT
+          , R.OVERDUE_2_AMT
+          , R.OVERDUE_3_AMT
+          , R.OVERDUE_4_AMT
+          , R.OVERDUE_5_AMT
+          , R.OVERDUE_6_AMT
+          , R.OVERDUE_7_AMT
+          , R.OVERDUE_8_AMT
+          , R.OVERDUE_9_AMT
+          , R.INV_SAMPLE_AMT
+          , R.EPAY_AMT
+          , R.ECLS_AMT
+          , R.UREB_AMT
+          , R.UFEE_AMT
+          , R.PAY_TERM_CODE
+          , R.PAY_TERM_DESC
+          , R.CLOSING_RATE_BCY_AMT
+          , R.POSTING_RATE_BCY_AMT
+          , R.EXCHANGE_RATE_EVAL_FLAG
+          , R.TH_FX_EVAL_AMT
+          , R.CURRENCY_ACCT_DETAIL
+          , R.ADJ_REB_AMT
+          , R.ADJ_RET_AMT
         
         , R.BCY_ADJ_INCL_1_AMT
           + R.BCY_ADJ_INCL_2_AMT
