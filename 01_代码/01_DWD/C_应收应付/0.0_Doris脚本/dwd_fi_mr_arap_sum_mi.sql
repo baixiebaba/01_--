@@ -1,9 +1,9 @@
 /*******************************************************************************
  *                                  脚本说明
  *-----------------------------------------------------------------------------
- * 最后更新时间：20261216 16:23
- * 本次修改：ALTER BY 20261216 16:23 ZHOUHONG.EX 信汇数据补充利润中心按公司映射及2080、6005默认值。
- * 上次修改：ALTER BY 20261216 14:41 ZHOUHONG.EX 参数日期回退天数由7改为8，次月8日运行仍取上月。
+ * 最后更新时间：20261222 16:20
+ * 本次修改：ALTER BY 20261222 16:20 ZHOUHONG.EX is_apar_flag未命中规则或非DETAIL来源为空时默认取Y。
+ * 上次修改：ALTER BY 20261216 16:23 ZHOUHONG.EX 信汇数据补充利润中心按公司映射及2080、6005默认值。
  *
  * 脚本名称  ：dwd_fi_mr_arap_sum_mi.sql
  * 功能描述  ：汇总装载往来账龄数据。
@@ -17,6 +17,7 @@
  *             两文件必须同步维护：任何业务逻辑改动都要同时改。
  *
  * 修改历史：
+ *   ALTER BY 20261222 16:20 ZHOUHONG.EX is_apar_flag未命中规则或非DETAIL来源为空时默认取Y。
  *   ALTER BY 20261216 16:23 ZHOUHONG.EX 信汇数据补充利润中心按公司映射及2080、6005默认值。
  *   ALTER BY 20261216 14:41 ZHOUHONG.EX 参数日期回退天数由7改为8，次月8日运行仍取上月。
  *   ALTER BY 20261215 18:28 ZHOUHONG.EX 开票样机（INV_SAMPLE）利润中心按超期款同口径映射：补充原始利润中心，按batch_id=4映射并回退去前导0原值。
@@ -268,6 +269,7 @@ detail_rule_base AS (
                  OR ex2.logic_name IS NOT NULL
                  OR ex3.logic_name IS NOT NULL THEN 'N'
                WHEN in1.logic_name IS NOT NULL THEN 'Y'
+               ELSE 'Y'                                             /* ALTER BY 20261222 16:20 ZHOUHONG.EX 未命中剔除/取数规则时默认进数Y。 */
            END AS is_apar_flag
          , CASE
                WHEN d.acct_cert_type = 'ZZ'
@@ -553,7 +555,7 @@ xh_ar_fact AS (
          , NULL AS nature_l2_name
          , NULL AS nature_l3_name
          , NULL AS exchange_rate_eval_flag
-         , NULL AS is_apar_flag
+         , 'Y' AS is_apar_flag  /* ALTER BY 20261222 16:20 ZHOUHONG.EX is_apar_flag原NULL，默认进数Y。 */
          , COALESCE(NULLIF(TRIM(seg.aging_seg_code), ''), '9') AS aging_seg_code
          , bill_amt AS bcy_amt
          , bill_amt AS qcy_amt
@@ -639,7 +641,7 @@ xh_ap_fact AS (
          , NULL AS nature_l2_name
          , NULL AS nature_l3_name
          , NULL AS exchange_rate_eval_flag
-         , NULL AS is_apar_flag
+         , 'Y' AS is_apar_flag  /* ALTER BY 20261222 16:20 ZHOUHONG.EX is_apar_flag原NULL，默认进数Y。 */
          , COALESCE(NULLIF(TRIM(seg.aging_seg_code), ''), '9') AS aging_seg_code
          , -bill_amt AS bcy_amt
          , -bill_amt AS qcy_amt
@@ -729,7 +731,7 @@ overdue_fact AS (
          , NULL AS reb_type, NULL AS ufee_ureb_flag, NULL AS ecls_flag, NULL AS ledger_status, NULL AS acct_cert_type
          , NULL AS tax_rate
          , NULL AS nature_l1_name, NULL AS nature_l2_name, NULL AS nature_l3_name
-         , NULL AS exchange_rate_eval_flag, NULL AS is_apar_flag
+         , NULL AS exchange_rate_eval_flag, 'Y' AS is_apar_flag  /* ALTER BY 20261222 16:20 ZHOUHONG.EX is_apar_flag原NULL，默认进数Y。 */
          , '1' AS aging_seg_code, overdue_amount AS bcy_amt, overdue_amount AS qcy_amt
       FROM overdue_sample_src s
       LEFT JOIN overdue_profitcenter_rule r
@@ -767,7 +769,7 @@ sample_fact AS (
          , NULL AS reb_type, NULL AS ufee_ureb_flag, NULL AS ecls_flag, NULL AS ledger_status, NULL AS acct_cert_type
          , NULL AS tax_rate
          , NULL AS nature_l1_name, NULL AS nature_l2_name, NULL AS nature_l3_name
-         , NULL AS exchange_rate_eval_flag, NULL AS is_apar_flag
+         , NULL AS exchange_rate_eval_flag, 'Y' AS is_apar_flag  /* ALTER BY 20261222 16:20 ZHOUHONG.EX is_apar_flag原NULL，默认进数Y。 */
          , '1' AS aging_seg_code, inv_sample_amount AS bcy_amt, inv_sample_amount AS qcy_amt
       FROM overdue_sample_src s
       LEFT JOIN overdue_profitcenter_rule r  -- ALTER BY 20261215 18:28 ZHOUHONG.EX 新增：利润中心映射（同OVERDUE）
@@ -827,7 +829,7 @@ sms_fact AS (
          , leibie AS reb_type, 'UREB' AS ufee_ureb_flag, NULL AS ecls_flag, NULL AS ledger_status, NULL AS acct_cert_type
          , NULL AS tax_rate
          , NULL AS nature_l1_name, NULL AS nature_l2_name, NULL AS nature_l3_name
-         , NULL AS exchange_rate_eval_flag, NULL AS is_apar_flag
+         , NULL AS exchange_rate_eval_flag, 'Y' AS is_apar_flag  /* ALTER BY 20261222 16:20 ZHOUHONG.EX is_apar_flag原NULL，默认进数Y。 */
          , '1' AS aging_seg_code, amount AS bcy_amt, amount AS qcy_amt
       FROM sms_sum s
      WHERE amount <> 0
@@ -1185,7 +1187,7 @@ policy_fact AS (
          , NULL AS reb_type, 'UREB' AS ufee_ureb_flag, NULL AS ecls_flag, s.ledger_status, NULL AS acct_cert_type
          , NULL AS tax_rate
          , NULL AS nature_l1_name, NULL AS nature_l2_name, NULL AS nature_l3_name
-         , NULL AS exchange_rate_eval_flag, NULL AS is_apar_flag
+         , NULL AS exchange_rate_eval_flag, 'Y' AS is_apar_flag  /* ALTER BY 20261222 16:20 ZHOUHONG.EX is_apar_flag原NULL，默认进数Y。 */
          , '1' AS aging_seg_code, s.bcy_amt AS bcy_amt, s.qcy_amt AS qcy_amt
       FROM policy_sum s
       LEFT JOIN policy_profitcenter_rule r
@@ -1289,7 +1291,7 @@ writeoff_fact AS (
          , NULL AS reb_type, NULL AS ufee_ureb_flag, NULL AS ecls_flag, NULL AS ledger_status, NULL AS acct_cert_type
          , NULL AS tax_rate
          , NULL AS nature_l1_name, NULL AS nature_l2_name, NULL AS nature_l3_name
-         , NULL AS exchange_rate_eval_flag, NULL AS is_apar_flag
+         , NULL AS exchange_rate_eval_flag, 'Y' AS is_apar_flag  /* ALTER BY 20261222 16:20 ZHOUHONG.EX is_apar_flag原NULL，默认进数Y。 */
          , '1' AS aging_seg_code, bcy_amt AS bcy_amt, qcy_amt AS qcy_amt
       FROM writeoff_sum s
      WHERE COALESCE(bcy_amt, 0) <> 0
@@ -2077,7 +2079,7 @@ SELECT dt_month
      , NULL AS nature_l2_name
      , NULL AS nature_l3_name
      , NULL AS exchange_rate_eval_flag
-     , NULL AS is_apar_flag
+     , 'Y' AS is_apar_flag  /* ALTER BY 20261222 16:20 ZHOUHONG.EX is_apar_flag原NULL，默认进数Y。 */
      , NULL AS pay_term_code
      , NULL AS pay_term_desc
      , NOW() AS load_dt

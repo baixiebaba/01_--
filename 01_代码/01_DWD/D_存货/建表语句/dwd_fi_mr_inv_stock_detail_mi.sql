@@ -3,7 +3,7 @@
 -- 中文名 ：生产物资库存明细（在库 + 发出在途 + 采购在途）
 -- 分层   ：DWD 事实表
 -- 依据   ：存货-数据模型详细设计文档《DWD01-D 生产物资库存明细》sheet
--- 字段数 ：51（含 year / month 加载参数列）
+-- 字段数 ：52（含 year / month 加载参数列；20261221 新增 cust_supp_type）
 -- Key 列 ：3 列 —— dt_month, company_code, werks_code（DUPLICATE KEY 排序键）
 -- 模型   ：DUPLICATE KEY（明细不去重，唯一性由 ETL 保证）
 -- 规范   ：Doris 建表规范 v1.0（小写字段 / key 前置且与分桶同列同序 /
@@ -30,8 +30,9 @@ CREATE TABLE dwd.dwd_fi_mr_inv_stock_detail_mi
     data_form             VARCHAR(10)   NOT NULL COMMENT '数据形态',
     stock_status          VARCHAR(20)   NOT NULL COMMENT '库存状态：在库/非在库（按 lgort_code 是否有值）',
     order_type            VARCHAR(4)    NULL     COMMENT '订单类型',
-    supplier_code         VARCHAR(20)   NULL     COMMENT '供应商编码',
-    supplier_name         VARCHAR(200)  NULL     COMMENT '供应商名称',
+    cust_supp_type        VARCHAR(4)    NULL     COMMENT 'SAP客商类型（C 客户；S 供应商）',
+    cust_mdm_code         VARCHAR(20)   NULL     COMMENT '客商编码',
+    cust_mdm_name         VARCHAR(200)  NULL     COMMENT '客商名称',
     qty                   DECIMAL(27,9) NOT NULL COMMENT '数量',
     inv_bcy_amt           DECIMAL(27,9) NOT NULL COMMENT '库存金额（本位币）',
     price_bcy_amt         DECIMAL(27,9) NULL     COMMENT '成本单价（本位币）',

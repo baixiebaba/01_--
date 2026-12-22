@@ -1,15 +1,20 @@
 /*******************************************************************************
  *                                  查询说明
  *-----------------------------------------------------------------------------
- * 最后更新时间：20261130 17:38
- * 本次修改：ALTER BY 20261130 16:10 SHIQINGFENG.EX 新增
- * 上次修改：
+ * 最后更新时间：20261222 15:58
+ * 本次修改：ALTER BY 20261222 15:58 ZHOUHONG.EX 信汇过滤改子查询取值，去掉UNICODE_AS函数。
+ * 上次修改：ALTER BY 20261222 14:03 ZHOUHONG.EX 新增IS_APAR_FLAG列。
  *
  * 查询名称  ：往来账龄原始数据校验表V02-1-到客商
  * 源表      ：TGK_FIMA_HISENSE.DWD_FI_MR_ARAP_SUM_MI、dw.DWFI_TF_ARAP_AGING@FMSLK、
- *             TGK_FIMA_HISENSE.AW_RUL_REVAAZ_000001，详见正文。
+ *             TGK_FIMA_HISENSE.AW_RUL_REVAAZ_000001、TGK_FIMA_HISENSE.AZIENDA，详见正文。
  *
  * 修改历史：
+ *   ALTER BY 20261222 15:58 ZHOUHONG.EX 信汇过滤改子查询取值，去掉UNICODE_AS函数。
+ *   ALTER BY 20261222 14:03 ZHOUHONG.EX 新增IS_APAR_FLAG列。
+ *   ALTER BY 20261222 13:38 ZHOUHONG.EX 信汇过滤收窄为仅排除-信汇，取消IS_APAR_FLAG过滤。
+ *   ALTER BY 20261222 11:30 ZHOUHONG.EX 1.0排除信汇数据、2.0按IS_APAR_FLAG过滤失效数据。
+ *   ALTER BY 20261222 11:15 ZHOUHONG.EX 新增公司系统号列。
  *   ALTER BY 20261130 16:10 SHIQINGFENG.EX 新增
  *******************************************************************************/
 
@@ -23,6 +28,8 @@ T20C AS (
                   , A.ACCT_SRC_CODE)                                     AS CUST_CODE
          , MAX(NVL(NULLIF(TRIM(A.CUST_HEAD_NAME), ''), A.CUST_NAME))    AS CUST_NAME
          , A.ACCT_SRC_CODE                                             AS ACCT_CODE
+         /* ALTER BY 20261222 14:03 ZHOUHONG.EX 新增IS_APAR_FLAG。 */
+         , MAX(A.IS_APAR_FLAG)                                     AS IS_APAR_FLAG
          , MAX(A.LOAD_DT)                                             AS LOAD_DT
          , SUM(NVL(A.BCY_0_AMT, 0))                                    AS TOTAL_AMT
          , SUM(NVL(A.BCY_1_AMT, 0))                                    AS SEG1_AMT
@@ -100,11 +107,16 @@ T10C AS (
                 AND NVL(TO_NUMBER(F.DMBTR8), 0) = 0
                 AND NVL(TO_NUMBER(F.DMBTR9), 0) = 0)
        AND TRIM(F.HKONT) <> '2801020000'                             /* 1.0口径：剔除预计负债-保修准备 */
+       /* ALTER BY 20261222 15:58 ZHOUHONG.EX 信汇关键字改子查询取值，不再调用F_TGK_UNICODE_AS。 */
+       AND NVL(TRIM(F.NAME1), ' ') NOT LIKE '%-' || (SELECT '信汇' FROM DUAL)
      GROUP BY COALESCE(NULLIF(TRIM(M.COD_AZIENDA), ''), TRIM(F.BUKRS))
             , COALESCE(NULLIF(LTRIM(F.OBJECT, '0'), ''), TRIM(F.HKONT))
             , TRIM(F.HKONT)
 )
 SELECT NVL(T20C.COMPANY_CODE, T10C.COMPANY_CODE)                      AS COMPANY_CODE   /* 公司 */
+     /* ALTER BY 20261222 11:15 ZHOUHONG.EX 新增公司系统号列（AZIENDA 版本号 CITTA_LEGALE 拼 S）。 */
+     , 'S' || TRIM(AZ.CITTA_LEGALE)                                   AS SYSTEM_SRC     /* 系统号 */
+     , T20C.IS_APAR_FLAG                                          AS IS_APAR_FLAG   /* 2.0往来有效标识 */
      , NVL(T20C.ACCT_CODE, T10C.ACCT_CODE)                            AS ACCT_CODE      /* 原始科目 */
      , NVL(T20C.CUST_CODE, T10C.CUST_CODE)                            AS CUST_CODE      /* 客商编码 */
      , NVL(T20C.CUST_NAME, T10C.CUST_NAME)                            AS CUST_NAME      /* 客商名称 */
@@ -170,6 +182,9 @@ SELECT NVL(T20C.COMPANY_CODE, T10C.COMPANY_CODE)                      AS COMPANY
     ON T20C.COMPANY_CODE = T10C.COMPANY_CODE
    AND T20C.CUST_CODE = T10C.CUST_CODE
    AND T20C.ACCT_CODE = T10C.ACCT_CODE
+  /* ALTER BY 20261222 11:15 ZHOUHONG.EX 关联公司主数据取系统号。 */
+  LEFT JOIN TGK_FIMA_HISENSE.AZIENDA AZ
+    ON TRIM(AZ.COD_AZIENDA) = NVL(T20C.COMPANY_CODE, T10C.COMPANY_CODE)
  /* 两侧金额全为 0 的空壳行不展示 */
  WHERE NVL(T20C.SEG1_AMT, 0) <> 0 OR NVL(T20C.SEG2_AMT, 0) <> 0
     OR NVL(T20C.SEG3_AMT, 0) <> 0 OR NVL(T20C.SEG4_AMT, 0) <> 0

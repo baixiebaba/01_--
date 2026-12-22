@@ -1,9 +1,9 @@
 /*******************************************************************************
  *                                  脚本说明
  *-----------------------------------------------------------------------------
- * 最后更新时间：20261216 14:41
- * 本次修改：ALTER BY 20261216 14:41 ZHOUHONG.EX 参数日期回退天数由7改为8，次月8日运行仍取上月。
- * 上次修改：ALTER BY 20261130 15:45 SHIQINGFENG.EX 新增BSID/BSIK未清项目装载，用上一段落表结果排除已取凭证。
+ * 最后更新时间：20261222 20:40
+ * 本次修改：ALTER BY 20261222 20:40 ZHOUHONG.EX S600系统取数排除公司6002（已转810系统）。
+ * 上次修改：ALTER BY 20261216 14:41 ZHOUHONG.EX 参数日期回退天数由7改为8，次月8日运行仍取上月。
  *
  * 脚本名称  ：dwd_fi_mr_arap_bseg_mi.sql
  * 功能描述  ：装载六套SAP BKPF+BSEG的已清、本月未清、提前回款及BSID/BSIK未清凭证行项目，供往来账龄明细脚本读取。
@@ -12,6 +12,7 @@
  * 目标表    ：dwd.dwd_fi_mr_arap_bseg_mi
  *
  * 修改历史：
+ *   ALTER BY 20261222 20:40 ZHOUHONG.EX S600系统取数排除公司6002（已转810系统）。
  *   ALTER BY 20261216 14:41 ZHOUHONG.EX 参数日期回退天数由7改为8，次月8日运行仍取上月。
  *   ALTER BY 20261130 15:45 SHIQINGFENG.EX 新增BSID/BSIK未清项目装载，用上一段落表结果排除已取凭证。
  *   ALTER BY 20261126 19:30 SHIQINGFENG.EX 新增
@@ -111,6 +112,8 @@ src_bseg AS (
        AND h.belnr = s.belnr
        AND h.gjahr = s.gjahr
      WHERE h.budat <= @key_date_sap
+       /* ALTER BY 20261222 20:40 ZHOUHONG.EX S600系统排除6002公司（已转810系统） */
+       AND s.bukrs <> '6002'
        AND s.koart IN ('D', 'K')
        AND COALESCE(h.bstat, '') NOT IN ('A', 'S')
        AND (COALESCE(s.dmbtr, 0) <> 0 OR COALESCE(s.wrbtr, 0) <> 0)
@@ -405,6 +408,8 @@ src_bseg AS (
        AND h.belnr = s.belnr
        AND h.gjahr = s.gjahr
      WHERE s.augdt >= @year_month_day             -- 当月清账
+       /* ALTER BY 20261222 20:40 ZHOUHONG.EX S600系统排除6002公司（已转810系统） */
+       AND s.bukrs <> '6002'
        AND s.augdt <= @key_date_sap
        AND s.koart = 'D'
        AND COALESCE(h.bstat, '') NOT IN ('A', 'S')
@@ -719,6 +724,8 @@ src_unclear AS (
          , b.sgtxt AS sgtxt
       FROM ods.odsslt_s600_bsid b
      WHERE b.budat <= @key_date_sap
+       /* ALTER BY 20261222 20:40 ZHOUHONG.EX S600系统排除6002公司（已转810系统） */
+       AND b.bukrs <> '6002'
        AND COALESCE(b.bstat, '') NOT IN ('A', 'S')
        AND (COALESCE(b.dmbtr, 0) <> 0 OR COALESCE(b.wrbtr, 0) <> 0)
        AND NOT EXISTS (
@@ -981,6 +988,8 @@ src_unclear AS (
          , b.sgtxt AS sgtxt
       FROM ods.odsslt_s600_bsik b
      WHERE b.budat <= @key_date_sap
+       /* ALTER BY 20261222 20:40 ZHOUHONG.EX S600系统排除6002公司（已转810系统） */
+       AND b.bukrs <> '6002'
        AND COALESCE(b.bstat, '') NOT IN ('A', 'S')
        AND (COALESCE(b.dmbtr, 0) <> 0 OR COALESCE(b.wrbtr, 0) <> 0)
        AND NOT EXISTS (

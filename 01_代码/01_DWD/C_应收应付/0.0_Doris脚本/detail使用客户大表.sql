@@ -1,9 +1,9 @@
 /*******************************************************************************
  *                                  脚本说明
  *-----------------------------------------------------------------------------
- * 最后更新时间：20261216 14:41
- * 本次修改：ALTER BY 20261216 14:41 ZHOUHONG.EX 参数日期回退天数由7改为8，次月8日运行仍取上月。
- * 上次修改：ALTER BY 20261130 18:47 SHIQINGFENG.EX BSEG落表三类来源合并为单次读取，减少重复扫描。
+ * 最后更新时间：20261222 20:33
+ * 本次修改：ALTER BY 20261222 20:33 ZHOUHONG.EX S810 FAGLFLEXT源表改读ods.odsslt_s810_faglflext新表。
+ * 上次修改：ALTER BY 20261216 14:41 ZHOUHONG.EX 参数日期回退天数由7改为8，次月8日运行仍取上月。
  *
  * 脚本名称  ：detail使用客户大表.sql
  * 功能描述  ：装载往来账龄明细及账龄相关辅助来源数据。
@@ -17,6 +17,7 @@
  *             两文件必须同步维护：任何业务逻辑改动都要同时改。
  *
  * 修改历史：
+ *   ALTER BY 20261222 20:33 ZHOUHONG.EX S810 FAGLFLEXT源表改读ods.odsslt_s810_faglflext新表。
  *   ALTER BY 20261216 14:41 ZHOUHONG.EX 参数日期回退天数由7改为8，次月8日运行仍取上月。
  *   ALTER BY 20261130 18:47 SHIQINGFENG.EX BSEG落表三类来源合并为单次读取，减少重复扫描。
  *   ALTER BY 20261130 15:45 SHIQINGFENG.EX 未清项目改读BSEG落表结果，detail不再关联BSID/BSIK实时表。
@@ -2076,7 +2077,8 @@ src_gl_balance AS (
     UNION ALL
 
     SELECT CONCAT('S', rclnt) AS system_src, rbukrs AS company_code, racct AS acct_src_code, prctr AS src_profitcenter_code, rbusa AS bus_range_code, rtcur AS qcy_code, 'FAGLFLEXT' AS ods_src, hslvt, hsl01, hsl02, hsl03, hsl04, hsl05, hsl06, hsl07, hsl08, hsl09, hsl10, hsl11, hsl12, tslvt, tsl01, tsl02, tsl03, tsl04, tsl05, tsl06, tsl07, tsl08, tsl09, tsl10, tsl11, tsl12
-      FROM ods.ods_slt_s810_faglflext
+      /* ALTER BY 20261222 20:33 ZHOUHONG.EX S810 FAGLFLEXT改读新批量表odsslt_s810_faglflext。 */
+      FROM ods.odsslt_s810_faglflext
      -- 仅扫描参数财年，避免读取无关年度余额。
      WHERE ryear = @fiscal_year
        AND rclnt = '810'
@@ -2084,7 +2086,8 @@ src_gl_balance AS (
     UNION ALL
 
     SELECT CONCAT('S', rclnt) AS system_src, rbukrs AS company_code, racct AS acct_src_code, prctr AS src_profitcenter_code, rbusa AS bus_range_code, rtcur AS qcy_code, 'FAGLFLEXT' AS ods_src, hslvt, hsl01, hsl02, hsl03, hsl04, hsl05, hsl06, hsl07, hsl08, hsl09, hsl10, hsl11, hsl12, tslvt, tsl01, tsl02, tsl03, tsl04, tsl05, tsl06, tsl07, tsl08, tsl09, tsl10, tsl11, tsl12
-      FROM ods.ods_slt_s810_faglflext
+      /* ALTER BY 20261222 20:33 ZHOUHONG.EX S810 FAGLFLEXT改读新批量表odsslt_s810_faglflext。 */
+      FROM ods.odsslt_s810_faglflext
      -- 仅扫描参数财年，避免读取无关年度余额。
      WHERE ryear = @fiscal_year
        AND rclnt = '610'
