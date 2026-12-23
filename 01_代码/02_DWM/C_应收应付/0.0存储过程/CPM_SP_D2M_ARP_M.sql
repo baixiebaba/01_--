@@ -7,9 +7,9 @@ CREATE OR REPLACE PROCEDURE CPM_SP_D2M_ARP_M(
   /*******************************************************************************
    *                              存储过程说明
    *-----------------------------------------------------------------------------
-   * 最后更新时间：20261221 16:55
-   * 本次修改：ALTER BY 20261221 16:55 ZHOUHONG.EX SELECT * 改为显式字段，逻辑不变。
-   * 上次修改：ALTER BY 20261203 14:10 SHIQINGFENG.EX 出库退货取数限定公司范围，6752只取出库、26%只取退货。
+   * 最后更新时间：20261223 18:18
+   * 本次修改：ALTER BY 20261223 18:18 ZHOUHONG.EX 雅士高6530本公司节点HQ固定1001计入集团内部，对方侧不享受特例。
+   * 上次修改：ALTER BY 20261221 16:55 ZHOUHONG.EX SELECT * 改为显式字段，逻辑不变。
    *
    * 过程名称  ：CPM_SP_D2M_ARP_M
    * 功能描述  ：DWD->DWM往来账龄数据抽取
@@ -17,6 +17,7 @@ CREATE OR REPLACE PROCEDURE CPM_SP_D2M_ARP_M(
    * 目标表    ：AW_MR9_ARPM01_000001
    *
    * 修改历史：
+   *   ALTER BY 20261223 18:18 ZHOUHONG.EX 雅士高6530本公司节点HQ固定1001计入集团内部，对方侧不享受特例。
    *   ALTER BY 20261221 16:55 ZHOUHONG.EX SELECT * 改为显式字段，逻辑不变。
    *   ALTER BY 20261203 14:10 SHIQINGFENG.EX 出库退货取数限定公司范围，6752只取出库、26%只取退货。
    *   ALTER BY 20261126 19:30 SHIQINGFENG.EX 新增
@@ -1703,7 +1704,10 @@ BEGIN
          , F.ME_BCY_AMT
          , F.MB_BCY_AMT
          , C.SELF_NODE AS CUR_NODE
-         , C.HQ AS CUR_HQ
+         /* ALTER BY 20261223 18:18 ZHOUHONG.EX 本公司6530节点表无行，HQ固定1001，对齐1.0仅本公司侧特例。 */
+         , CASE WHEN F.COD_AZIENDA = '6530' THEN '1001'
+                ELSE C.HQ
+           END AS CUR_HQ
          , CASE WHEN C.IS_HITACHI = 1 THEN NVL(P.NODES, P.NODE)
                 ELSE P.NODE
            END AS CTP_NODE
@@ -1714,12 +1718,13 @@ BEGIN
          , F.IS_REC_ME
          , F.MB_AGE_FLAG
          , F.IS_REC_MB
+         /* ALTER BY 20261223 18:18 ZHOUHONG.EX 集团内外判定本公司侧集团归属取CUR_HQ同口径（6530置1001）。 */
          , CASE
                WHEN C.SELF_NODE = CASE WHEN C.IS_HITACHI = 1 THEN NVL(P.NODES, P.NODE)
                                        ELSE P.NODE
                                   END
-                AND C.HQ = P.HQ THEN 'SUB-子公司'
-               WHEN C.HQ = P.HQ THEN 'GIN-集团内'
+                AND CASE WHEN F.COD_AZIENDA = '6530' THEN '1001' ELSE C.HQ END = P.HQ THEN 'SUB-子公司'
+               WHEN CASE WHEN F.COD_AZIENDA = '6530' THEN '1001' ELSE C.HQ END = P.HQ THEN 'GIN-集团内'
                ELSE 'GEX-集团外'
            END AS GRP_SCOPE
       FROM REC_FLAG_FACT F
