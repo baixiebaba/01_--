@@ -1,9 +1,9 @@
 /*******************************************************************************
  *                                  脚本说明
  *-----------------------------------------------------------------------------
- * 最后更新时间：20261222 20:33
- * 本次修改：ALTER BY 20261222 20:33 ZHOUHONG.EX S810 FAGLFLEXT源表改读ods.odsslt_s810_faglflext新表。
- * 上次修改：ALTER BY 20261216 14:41 ZHOUHONG.EX 参数日期回退天数由7改为8，次月8日运行仍取上月。
+ * 最后更新时间：20261223 10:41
+ * 本次修改：ALTER BY 20261223 10:41 ZHOUHONG.EX 总账余额仅取0L分类账，剔除YL/Z1等其他分类账余额。
+ * 上次修改：ALTER BY 20261222 20:33 ZHOUHONG.EX S810 FAGLFLEXT源表改读ods.odsslt_s810_faglflext新表。
  *
  * 脚本名称  ：detail使用客户大表.sql
  * 功能描述  ：装载往来账龄明细及账龄相关辅助来源数据。
@@ -17,6 +17,7 @@
  *             两文件必须同步维护：任何业务逻辑改动都要同时改。
  *
  * 修改历史：
+ *   ALTER BY 20261223 10:41 ZHOUHONG.EX 总账余额仅取0L分类账，剔除YL/Z1等其他分类账余额。
  *   ALTER BY 20261222 20:33 ZHOUHONG.EX S810 FAGLFLEXT源表改读ods.odsslt_s810_faglflext新表。
  *   ALTER BY 20261216 14:41 ZHOUHONG.EX 参数日期回退天数由7改为8，次月8日运行仍取上月。
  *   ALTER BY 20261130 18:47 SHIQINGFENG.EX BSEG落表三类来源合并为单次读取，减少重复扫描。
@@ -2050,6 +2051,8 @@ src_gl_balance AS (
       FROM ods.ods_slt_s600_faglflext g
      -- 仅扫描参数财年，避免读取无关年度余额。
      WHERE ryear = @fiscal_year
+       /* ALTER BY 20261223 10:41 ZHOUHONG.EX 总账余额仅取0L分类账，剔除YL/Z1等其他分类账余额。 */
+       AND rldnr = '0L'
 
     UNION ALL
 
@@ -2059,6 +2062,8 @@ src_gl_balance AS (
         ON hm.ent_sap700_code = TRIM(g.rbukrs)
      -- 仅扫描参数财年，避免读取无关年度余额。
      WHERE ryear = @fiscal_year
+       /* ALTER BY 20261223 10:41 ZHOUHONG.EX 总账余额仅取0L分类账，剔除YL/Z1等其他分类账余额。 */
+       AND rldnr = '0L'
 
     UNION ALL
 
@@ -2082,6 +2087,8 @@ src_gl_balance AS (
      -- 仅扫描参数财年，避免读取无关年度余额。
      WHERE ryear = @fiscal_year
        AND rclnt = '810'
+       /* ALTER BY 20261223 10:41 ZHOUHONG.EX 总账余额仅取0L分类账，剔除YL/Z1等其他分类账余额。 */
+       AND rldnr = '0L'
 
     UNION ALL
 
@@ -2091,6 +2098,8 @@ src_gl_balance AS (
      -- 仅扫描参数财年，避免读取无关年度余额。
      WHERE ryear = @fiscal_year
        AND rclnt = '610'
+       /* ALTER BY 20261223 10:41 ZHOUHONG.EX 总账余额仅取0L分类账，剔除YL/Z1等其他分类账余额。 */
+       AND rldnr = '0L'
 ),
 -- 计算非统驭科目本位币/交易币的期初加累计发生额。
 balance_detail AS (
