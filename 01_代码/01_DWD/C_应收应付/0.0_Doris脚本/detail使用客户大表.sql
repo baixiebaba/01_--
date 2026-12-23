@@ -1,9 +1,9 @@
 /*******************************************************************************
  *                                  脚本说明
  *-----------------------------------------------------------------------------
- * 最后更新时间：20261223 10:41
- * 本次修改：ALTER BY 20261223 10:41 ZHOUHONG.EX 总账余额仅取0L分类账，剔除YL/Z1等其他分类账余额。
- * 上次修改：ALTER BY 20261222 20:33 ZHOUHONG.EX S810 FAGLFLEXT源表改读ods.odsslt_s810_faglflext新表。
+ * 最后更新时间：20261223 16:06
+ * 本次修改：ALTER BY 20261223 16:06 ZHOUHONG.EX 对方公司映射直接取cp_company_code，不再优先取MR口径。
+ * 上次修改：ALTER BY 20261223 10:41 ZHOUHONG.EX 总账余额仅取0L分类账，剔除YL/Z1等其他分类账余额。
  *
  * 脚本名称  ：detail使用客户大表.sql
  * 功能描述  ：装载往来账龄明细及账龄相关辅助来源数据。
@@ -17,6 +17,7 @@
  *             两文件必须同步维护：任何业务逻辑改动都要同时改。
  *
  * 修改历史：
+ *   ALTER BY 20261223 16:06 ZHOUHONG.EX 对方公司映射直接取cp_company_code，不再优先取MR口径。
  *   ALTER BY 20261223 10:41 ZHOUHONG.EX 总账余额仅取0L分类账，剔除YL/Z1等其他分类账余额。
  *   ALTER BY 20261222 20:33 ZHOUHONG.EX S810 FAGLFLEXT源表改读ods.odsslt_s810_faglflext新表。
  *   ALTER BY 20261216 14:41 ZHOUHONG.EX 参数日期回退天数由7改为8，次月8日运行仍取上月。
@@ -1608,7 +1609,8 @@ SELECT @dt_month
                THEN COALESCE(bc.name1, '')
            ELSE COALESCE(bc.name1, '')
        END AS cust_branch_name
-     , COALESCE(cp.cp_company_mr_code, cp.cp_company_code) AS cp_company_code
+     /* ALTER BY 20261223 16:06 ZHOUHONG.EX 对方公司映射直接取cp_company_code，不再优先取MR口径。 */
+     , cp.cp_company_code AS cp_company_code
      , ci.country_code
      , ci.country_name
      , a.acct_type_code

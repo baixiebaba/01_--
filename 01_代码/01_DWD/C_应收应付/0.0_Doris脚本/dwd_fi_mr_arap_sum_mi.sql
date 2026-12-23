@@ -1,9 +1,9 @@
 /*******************************************************************************
  *                                  脚本说明
  *-----------------------------------------------------------------------------
- * 最后更新时间：20261222 16:20
- * 本次修改：ALTER BY 20261222 16:20 ZHOUHONG.EX is_apar_flag未命中规则或非DETAIL来源为空时默认取Y。
- * 上次修改：ALTER BY 20261216 16:23 ZHOUHONG.EX 信汇数据补充利润中心按公司映射及2080、6005默认值。
+ * 最后更新时间：20261223 16:06
+ * 本次修改：ALTER BY 20261223 16:06 ZHOUHONG.EX 对方公司映射直接取cp_company_code，不再优先取MR口径。
+ * 上次修改：ALTER BY 20261222 16:20 ZHOUHONG.EX is_apar_flag未命中规则或非DETAIL来源为空时默认取Y。
  *
  * 脚本名称  ：dwd_fi_mr_arap_sum_mi.sql
  * 功能描述  ：汇总装载往来账龄数据。
@@ -17,6 +17,7 @@
  *             两文件必须同步维护：任何业务逻辑改动都要同时改。
  *
  * 修改历史：
+ *   ALTER BY 20261223 16:06 ZHOUHONG.EX 对方公司映射直接取cp_company_code，不再优先取MR口径。
  *   ALTER BY 20261222 16:20 ZHOUHONG.EX is_apar_flag未命中规则或非DETAIL来源为空时默认取Y。
  *   ALTER BY 20261216 16:23 ZHOUHONG.EX 信汇数据补充利润中心按公司映射及2080、6005默认值。
  *   ALTER BY 20261216 14:41 ZHOUHONG.EX 参数日期回退天数由7改为8，次月8日运行仍取上月。
@@ -912,7 +913,8 @@ policy_customer_dim AS (
     SELECT m.cust_sap_code
          , m.cust_mdg_code
          , m.cust_name
-         , COALESCE(ctp.cp_company_mr_code, ctp.cp_company_code) AS cp_company_code
+         /* ALTER BY 20261223 16:06 ZHOUHONG.EX 对方公司映射直接取cp_company_code，不再优先取MR口径。 */
+         , ctp.cp_company_code AS cp_company_code
          , cl.country_code
          , cl.country_name
          , cl.com_1st_code AS channel_l1_code

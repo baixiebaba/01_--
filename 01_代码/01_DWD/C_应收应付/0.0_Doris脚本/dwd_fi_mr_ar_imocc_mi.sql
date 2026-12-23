@@ -1,9 +1,9 @@
 /*******************************************************************************
  *                                  脚本说明
  *-----------------------------------------------------------------------------
- * 最后更新时间：20261216 14:41
- * 本次修改：ALTER BY 20261216 14:41 ZHOUHONG.EX 参数日期回退天数由7改为8，次月8日运行仍取上月。
- * 上次修改：ALTER BY 20261126 19:30 SHIQINGFENG.EX 新增
+ * 最后更新时间：20261223 16:06
+ * 本次修改：ALTER BY 20261223 16:06 ZHOUHONG.EX 对方公司映射直接取cp_company_code，不再优先取MR口径。
+ * 上次修改：ALTER BY 20261216 14:41 ZHOUHONG.EX 参数日期回退天数由7改为8，次月8日运行仍取上月。
  *
  * 脚本名称  ：dwd_fi_mr_ar_imocc_mi.sql
  * 功能描述  ：装载国际营销应收占用明细。
@@ -11,6 +11,7 @@
  * 目标表    ：dwd.dwd_fi_mr_ar_imocc_mi
  *
  * 修改历史：
+ *   ALTER BY 20261223 16:06 ZHOUHONG.EX 对方公司映射直接取cp_company_code，不再优先取MR口径。
  *   ALTER BY 20261216 14:41 ZHOUHONG.EX 参数日期回退天数由7改为8，次月8日运行仍取上月。
  *   ALTER BY 20261126 19:30 SHIQINGFENG.EX 新增
  ******************************************************************************/
@@ -262,8 +263,9 @@ imocc_enriched AS (
          , COALESCE(mc.cust_name, kc.name1, s8.name1) AS cust_name
          , a.custfundcode AS cust_branch_code
          , a.custfundname AS cust_branch_name
-         -- S810客户对方公司映射，MR口径优先，未配置时为空。
-                  , COALESCE(ct.cp_company_mr_code, ct.cp_company_code) AS cp_company_code
+         /* ALTER BY 20261223 16:06 ZHOUHONG.EX 对方公司映射直接取cp_company_code，不再优先取MR口径。 */
+         /* S810客户对方公司映射，未配置时为空。 */
+                  , ct.cp_company_code AS cp_company_code
                   , COALESCE(mc.country_code, kc.country_code) AS country_code
          , COALESCE(mc.country_name, kn.country_name) AS country_name
          , mc.com_1st_code AS channel_l1_code
