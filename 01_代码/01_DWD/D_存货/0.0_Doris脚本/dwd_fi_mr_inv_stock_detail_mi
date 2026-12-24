@@ -1,8 +1,11 @@
 /*******************************************************************************
  *                                  脚本说明
  *-----------------------------------------------------------------------------
- * 最后更新时间：20261221 13:55
- * 本次修改：ALTER BY 20261221 13:55 zhouhong.ex ①S031 增加数量与金额同时为 0 的过滤（end_inv_qty=0 且 end_inv_amt=0 不取）。
+ * 最后更新时间：20261224 15:29
+ * 本次修改：ALTER BY 20261224 15:29 zhouhong.ex ⑦ZRSD033 600 段替代字段按设计文档 1224 确认调整：数量 lfimg-fkimg→pgimg-fkimg；过滤增加 wbsta<>'A'；biz_dt erdat→widat；src_bill_no vbeln→vbelv；src_bill_line posnr→posnv；700/800/900 段过滤补充 wbstk<>'A'。
+ * 上次修改：ALTER BY 20261223 19:45 jiying.ex 客商编码 cust_mdm_code 统一去前缀0（⑤MKOL/⑥MSLB/⑧ZLAGRIR02/⑨ZMB005 的 lifnr、⑦ZRSD033 的 cust_code 套 LTRIM(...,'0')；①S031 仍留空），同步设计文档 1223 修改。
+ * 上次修改：ALTER BY 20261221 19:05 zhouhong.ex 新增字段 cust_supp_type（SAP客商类型：C 客户 / S 供应商；①S031 留空，⑤MKOL/⑥MSLB/⑧ZLAGRIR02/⑨ZMB005 固定 S，⑦ZRSD033 固定 C），与设计文档 1221 新增字段同步。
+ * 上次修改：ALTER BY 20261221 13:55 zhouhong.ex ①S031 增加数量与金额同时为 0 的过滤（end_inv_qty=0 且 end_inv_amt=0 不取）。
  * 上次修改：ALTER BY 20261218 18:45 zhouhong.ex ⑤MKOL、⑥MSLB、⑦ZRSD033、⑨ZMB005 库存金额 inv_bcy_amt 改为 数量×MBEWH 单价÷MBEWH.peinh（与设计文档 1218 修改同步）。
  *
  * 脚本名称  ：dwd_fi_mr_inv_stock_detail_mi
@@ -11,6 +14,10 @@
  * 目标表    ：test.dwd_fi_mr_inv_stock_detail_mi
  *
  * 修改历史：
+ *   ALTER BY 20261224 15:29 zhouhong.ex ⑦ZRSD033 700/800/900 段过滤补充 wbstk<>'A'（发货状态非 A 才入段），与 600 段 wbsta<>'A' 口径对齐。
+ *   ALTER BY 20261224 14:10 zhouhong.ex ⑦ZRSD033 600 段替代字段按 1224 确认调整：数量 pgimg-fkimg、过滤加 wbsta<>'A'、biz_dt widat、src_bill_no vbelv、src_bill_line posnv。
+ *   ALTER BY 20261223 19:45 jiying.ex 客商编码 cust_mdm_code 统一去前缀0：⑤MKOL/⑥MSLB/⑧ZLAGRIR02/⑨ZMB005 lifnr、⑦ZRSD033 cust_code 套 LTRIM(...,'0')；①S031 仍留空。
+ *   ALTER BY 20261221 19:05 zhouhong.ex 新增字段 cust_supp_type（SAP客商类型：C 客户 / S 供应商；①留空，⑤⑥⑧⑨固定 S，⑦固定 C），与设计文档 1221 新增字段同步。
  *   ALTER BY 20261221 13:55 zhouhong.ex ①S031 增加数量与金额同时为 0 的过滤（end_inv_qty=0 且 end_inv_amt=0 不取）。
  *   ALTER BY 20261218 16:37 zhouhong.ex ⑤MKOL、⑥MSLB 增加数量≠0 过滤（slabs<>0 / lblab<>0），剔除零库存垃圾行。
  *   ALTER BY 20261218 18:45 zhouhong.ex ⑤MKOL、⑥MSLB、⑦ZRSD033、⑨ZMB005 库存金额 inv_bcy_amt 改为 数量×MBEWH 单价÷MBEWH.peinh（与设计文档 1218 修改同步）。
@@ -44,7 +51,7 @@ INSERT INTO test.dwd_fi_mr_inv_stock_detail_mi
   dt_month, `year`, `month`
 , company_code, werks_code, lgort_code, material_code
 , type_src, system_src, ods_src, data_form, stock_status
-, order_type, cust_mdm_code, cust_mdm_name
+, order_type, cust_supp_type, cust_mdm_code, cust_mdm_name
 , qty, inv_bcy_amt, price_bcy_amt, price_unit, price_src, unit_code, currency_code
 , stock_dt, biz_dt, acct_src_code, acct_ma_code, waixie_caliber
 , src_bill_no, src_bill_line, is_delete, duty_user_name
@@ -71,6 +78,7 @@ SELECT
     , CASE WHEN TRIM(s.lgort) <> '' THEN '在库' ELSE '非在库' END            AS stock_status  /* 库存状态：lgort 非空→'在库'，空→'非在库'（不作三态） */
     /* ① S031 段无来源字段，统一置空 */
     , CAST(NULL AS VARCHAR(4))                                                AS order_type  /* 订单类型：① S031 无订单类型 → 留空 */
+    , CAST(NULL AS VARCHAR(4))                                                AS cust_supp_type  /* 客商类型：summary 无客商列 → 留空 */
     , CAST(NULL AS VARCHAR(20))                                               AS cust_mdm_code  /* 客商编码：summary 无客商列 → 留空 */
     , CAST(NULL AS VARCHAR(200))                                              AS cust_mdm_name  /* 客商名称：summary 无客商 → 留空 */
     /* 数量 / 金额 / 单价 */
@@ -143,7 +151,7 @@ INSERT INTO test.dwd_fi_mr_inv_stock_detail_mi
   dt_month, `year`, `month`
 , company_code, werks_code, lgort_code, material_code
 , type_src, system_src, ods_src, data_form, stock_status
-, order_type, cust_mdm_code, cust_mdm_name
+, order_type, cust_supp_type, cust_mdm_code, cust_mdm_name
 , qty, inv_bcy_amt, price_bcy_amt, price_unit, price_src, unit_code, currency_code
 , stock_dt, biz_dt, acct_src_code, acct_ma_code, waixie_caliber
 , src_bill_no, src_bill_line, is_delete, duty_user_name
@@ -167,7 +175,8 @@ SELECT
     , CAST('MAT' AS VARCHAR(10))                                              AS data_form  /* 数据形态：常量 'MAT' */
     , CASE WHEN TRIM(COALESCE(b.lgort, '')) <> '' THEN '在库' ELSE '非在库' END AS stock_status  /* 库存状态：lgort 非空→在库，空→非在库 */
     , CAST(NULL AS VARCHAR(4))                                                AS order_type  /* 订单类型：⑤ 无 → 留空 */
-    , CAST(COALESCE(TRIM(b.lifnr), '') AS VARCHAR(20))                         AS cust_mdm_code  /* 客商编码：★MKOL.lifnr（供应商；VMI 供方已在 WHERE 排除） */
+    , CAST('S' AS VARCHAR(4))                                                 AS cust_supp_type  /* 客商类型：MKOL 为供应商 → 固定 S */
+    , CAST(LTRIM(COALESCE(TRIM(b.lifnr), ''), '0') AS VARCHAR(20))                         AS cust_mdm_code  /* 客商编码：★MKOL.lifnr（供应商；VMI 供方已在 WHERE 排除）；12-23 去前缀0 LTRIM */
     , CAST(sup.supplier_name AS VARCHAR(200))                                 AS cust_mdm_name  /* 客商名称：◐按 lifnr 关联 dw.dim_supplier_base_info_dd 取 supplier_name */
     , CAST(COALESCE(b.qty, 0) AS DECIMAL(27,9))                                AS qty  /* 数量：★MKOL.slabs（sobkz='K'） */
     , CAST(COALESCE(b.qty, 0) * (CASE WHEN COALESCE(mb.verpr, 0) <> 0 THEN mb.verpr
@@ -341,7 +350,7 @@ INSERT INTO test.dwd_fi_mr_inv_stock_detail_mi
   dt_month, `year`, `month`
 , company_code, werks_code, lgort_code, material_code
 , type_src, system_src, ods_src, data_form, stock_status
-, order_type, cust_mdm_code, cust_mdm_name
+, order_type, cust_supp_type, cust_mdm_code, cust_mdm_name
 , qty, inv_bcy_amt, price_bcy_amt, price_unit, price_src, unit_code, currency_code
 , stock_dt, biz_dt, acct_src_code, acct_ma_code, waixie_caliber
 , src_bill_no, src_bill_line, is_delete, duty_user_name
@@ -365,7 +374,8 @@ SELECT
     , CAST('MAT' AS VARCHAR(10))                                              AS data_form  /* 数据形态：常量 'MAT' */
     , CAST('非在库' AS VARCHAR(20))                                           AS stock_status  /* 库存状态：无库位 → 非在库 */
     , CAST(NULL AS VARCHAR(4))                                                AS order_type  /* 订单类型：⑥ 无 → 留空 */
-    , CAST(COALESCE(TRIM(b.lifnr), '') AS VARCHAR(20))                         AS cust_mdm_code  /* 客商编码：★MSLB.lifnr（外协厂） */
+    , CAST('S' AS VARCHAR(4))                                                 AS cust_supp_type  /* 客商类型：MSLB 外协厂为供应商 → 固定 S */
+    , CAST(LTRIM(COALESCE(TRIM(b.lifnr), ''), '0') AS VARCHAR(20))                         AS cust_mdm_code  /* 客商编码：★MSLB.lifnr（外协厂）；12-23 去前缀0 LTRIM */
     , CAST(sup.supplier_name AS VARCHAR(200))                                 AS cust_mdm_name  /* 客商名称：◐按 lifnr 关联 dw.dim_supplier_base_info_dd 取 supplier_name */
     , CAST(COALESCE(b.qty, 0) AS DECIMAL(27,9))                                AS qty  /* 数量：★MSLB.lblab（非限制使用、估价的库存） */
     , CAST(COALESCE(b.qty, 0) * (CASE WHEN COALESCE(mb.verpr, 0) <> 0 THEN mb.verpr
@@ -494,11 +504,12 @@ SELECT
 
 /* ==================================================================== */
 /* 来源段 ⑦ 发出在途（ZRSD033 交货未开票）：odss600_ztso04 / odss700_ztsd033 / odss800_ztsd033n / odss900_ztsd033 */
-/* 取数限制：开票状态 ≠ 'C'（未开票；700/800/900 列 fkstk，600 列 fksta）；未开票数量 > 0 才入段 */
+/* 取数限制：开票状态 ≠ 'C'（未开票；700/800/900 列 fkstk 且 wbstk <> 'A'，600 列 fksta 且 wbsta <> 'A'，1224 确认）；未开票数量 > 0 才入段 */
 /* ⑦期末未结转余额，不按 erdat_f 截月；810 无表 */
-/* 数量：700/800/900 = wkpsl（未开票数量）；600 表无 wkpsl，按同义列替代 = lfimg - fkimg（已交货 - 已开票，待源端确认） */
+/* 数量：700/800/900 = wkpsl（未开票数量）；600 表无 wkpsl，用 pgimg - fkimg（已发货 - 已开票，1224 确认） */
 /* 取价：MBEWH 先 verpr 后 stprs、两价都缺→0；单位取物料大表 MEINS；币种取 T001.waers；公司取 T001K.bukrs */
 /* 客户：600 = odss600_ztso04.kunag（售达方）；700/800/900 = kunnr；名称按账套关联 KNA1.name1（800 kunnr 疑字段错位，匹配率低） */
+/* 600 其余替代字段（1224 确认）：biz_dt=widat、src_bill_no=vbelv、src_bill_line=posnv */
 /* 管报科目：S1403020000 发出材料；原始科目：1402020000 物资采购-在途（本段固定） */
 /* ==================================================================== */
 DELETE FROM test.dwd_fi_mr_inv_stock_detail_mi
@@ -510,7 +521,7 @@ INSERT INTO test.dwd_fi_mr_inv_stock_detail_mi
   dt_month, `year`, `month`
 , company_code, werks_code, lgort_code, material_code
 , type_src, system_src, ods_src, data_form, stock_status
-, order_type, cust_mdm_code, cust_mdm_name
+, order_type, cust_supp_type, cust_mdm_code, cust_mdm_name
 , qty, inv_bcy_amt, price_bcy_amt, price_unit, price_src, unit_code, currency_code
 , stock_dt, biz_dt, acct_src_code, acct_ma_code, waixie_caliber
 , src_bill_no, src_bill_line, is_delete, duty_user_name
@@ -534,9 +545,10 @@ SELECT
     , CAST('MAT' AS VARCHAR(10))                                              AS data_form  /* 数据形态：常量 'MAT' */
     , CAST('非在库' AS VARCHAR(20))                                           AS stock_status  /* 库存状态：无库位 → 非在库 */
     , CAST(b.order_type AS VARCHAR(4))                                        AS order_type  /* 订单类型：★700/900 取 auart；600/800 无 → 留空 */
-    , CAST(COALESCE(TRIM(b.cust_code), '') AS VARCHAR(20))                     AS cust_mdm_code  /* 客商编码：★600 取 kunag（售达方）/ 700/800/900 取 kunnr（客户编码） */
+    , CAST('C' AS VARCHAR(4))                                                 AS cust_supp_type  /* 客商类型：ZRSD033 发出在途为客户端 → 固定 C */
+    , CAST(LTRIM(COALESCE(TRIM(b.cust_code), ''), '0') AS VARCHAR(20))                     AS cust_mdm_code  /* 客商编码：★600 取 kunag（售达方）/ 700/800/900 取 kunnr（客户编码）；12-23 去前缀0 LTRIM */
     , CAST(kn.name1 AS VARCHAR(200))                                          AS cust_mdm_name  /* 客商名称：◐按客户编码关联对应账套 KNA1 取 name1 */
-    , CAST(COALESCE(b.qty, 0) AS DECIMAL(27,9))                                AS qty  /* 数量：★wkpsl（未开票数量）；600 = lfimg - fkimg */
+    , CAST(COALESCE(b.qty, 0) AS DECIMAL(27,9))                                AS qty  /* 数量：★wkpsl（未开票数量）；600 = pgimg - fkimg */
     , CAST(COALESCE(b.qty, 0) * (CASE WHEN COALESCE(mb.verpr, 0) <> 0 THEN mb.verpr
                                        WHEN COALESCE(mb.stprs, 0) <> 0 THEN mb.stprs
                                        ELSE 0 END) / COALESCE(NULLIF(mb.peinh, 0), 1) AS DECIMAL(27,9))          AS inv_bcy_amt  /* 库存金额：◐数量×MBEWH 单价 ÷ MBEWH.peinh（ALTER BY 20261218 18:45 zhouhong.ex） */
@@ -550,12 +562,12 @@ SELECT
     , CAST(mat.base_unit_measure_mdg_code AS VARCHAR(3))                       AS unit_code  /* 库存单位：◐物料大表 MEINS */
     , CAST(TRIM(c.waers) AS VARCHAR(3))                                        AS currency_code  /* 货币：◐T001.waers（BUKRS=company_code AND MANDT） */
     , CAST(@stock_dt AS DATE)                                                 AS stock_dt  /* 数据日期：参数派生，取 dt_month 最后一天 */
-    , b.biz_dt                                                                AS biz_dt  /* 业务日期：★erdat_f 发货过账日期（600 取 erdat） */
+    , b.biz_dt                                                                AS biz_dt  /* 业务日期：★erdat_f 发货过账日期（600 取 widat） */
     , CAST('1402020000' AS VARCHAR(20))                                       AS acct_src_code  /* 原始科目编码：⑦段固定 1402020000 物资采购-在途 */
     , CAST('S1403020000' AS VARCHAR(20))                                      AS acct_ma_code  /* 管报科目：S1403020000 发出材料（发出在途） */
     , CAST(NULL AS VARCHAR(20))                                               AS waixie_caliber  /* 外协口径：⑦ 当前置空（后续新增外协来源后按段赋口径） */
-    , CAST(TRIM(b.bill_no) AS VARCHAR(40))                                     AS src_bill_no  /* 来源单号：★vbeln_j 交货单号 */
-    , CAST(TRIM(b.bill_line) AS VARCHAR(10))                                   AS src_bill_line  /* 来源订单行：★posnn 交货行项目 */
+    , CAST(TRIM(b.bill_no) AS VARCHAR(40))                                     AS src_bill_no  /* 来源单号：★vbeln_j 交货单号（600 取 vbelv） */
+    , CAST(TRIM(b.bill_line) AS VARCHAR(10))                                   AS src_bill_line  /* 来源订单行：★posnn 交货行项目（600 取 posnv） */
     /* —— 以下 21 个字段 ⑦ 段无来源，统一置空 —— */
     , CAST(NULL AS INT)                                                       AS is_delete
     , CAST(NULL AS VARCHAR(30))                                               AS duty_user_name
@@ -580,19 +592,20 @@ SELECT
     , CAST(NULL AS VARCHAR(30))                                               AS cross_factory_status
     , NOW()                                                                   AS load_dt  /* 加载时间：系统生成 now()（全表同值） */
   FROM (
-        /* ⑦-1 600：odss600_ztso04（无 wkpsl/fkstk/vbeln_j/posnn → 用 lfimg-fkimg / fksta / vbeln / posnr 替代） */
+        /* ⑦-1 600：odss600_ztso04（无 wkpsl/fkstk/vbeln_j/posnn/erdat_f → 用 pgimg-fkimg / fksta+wbsta / vbelv / posnv / widat 替代，1224 确认） */
         SELECT '600' AS sys_no, s.mandt, s.werks, s.matnr
              , s.kunag AS cust_code
              , CAST(NULL AS VARCHAR(4)) AS order_type
-             , CAST(s.lfimg - s.fkimg AS DECIMAL(27,9)) AS qty
-             , CAST(NULLIF(TRIM(s.erdat), '') AS DATE) AS biz_dt
-             , s.vbeln AS bill_no
-             , CAST(CAST(s.posnr AS BIGINT) AS VARCHAR(10)) AS bill_line
+             , CAST(s.pgimg - s.fkimg AS DECIMAL(27,9)) AS qty
+             , CAST(NULLIF(TRIM(s.widat), '') AS DATE) AS biz_dt
+             , s.vbelv AS bill_no
+             , CAST(s.posnv AS VARCHAR(10)) AS bill_line
           FROM ods.odss600_ztso04 s
          WHERE COALESCE(TRIM(s.fksta), '') <> 'C'
-           AND s.lfimg - s.fkimg > 0
+           AND COALESCE(TRIM(s.wbsta), '') <> 'A'
+           AND s.pgimg - s.fkimg > 0
         UNION ALL
-        /* ⑦-2 700：odss700_ztsd033（wkpsl/erdat_f 为字符型） */
+        /* ⑦-2 700：odss700_ztsd033（wkpsl/erdat_f 为字符型；过滤加 wbstk<>'A'，1224 确认） */
         SELECT '700' AS sys_no, s.mandt, s.werks, s.matnr
              , s.kunnr AS cust_code
              , CAST(s.auart AS VARCHAR(4)) AS order_type
@@ -602,9 +615,10 @@ SELECT
              , CAST(s.posnn AS VARCHAR(10)) AS bill_line
           FROM ods.odss700_ztsd033 s
          WHERE COALESCE(TRIM(s.fkstk), '') <> 'C'
+           AND COALESCE(TRIM(s.wbstk), '') <> 'A'
            AND CAST(s.wkpsl AS DECIMAL(27,9)) > 0
         UNION ALL
-        /* ⑦-3 800：odss800_ztsd033n（kunnr/werks 疑字段错位，按源表直取；order_type 按文档留空） */
+        /* ⑦-3 800：odss800_ztsd033n（kunnr/werks 疑字段错位，按源表直取；order_type 按文档留空；过滤加 wbstk<>'A'，1224 确认） */
         SELECT '800' AS sys_no, s.mandt, s.werks, s.matnr
              , s.kunnr AS cust_code
              , CAST(NULL AS VARCHAR(4)) AS order_type
@@ -614,9 +628,10 @@ SELECT
              , CAST(s.posnn AS VARCHAR(10)) AS bill_line
           FROM ods.odss800_ztsd033n s
          WHERE COALESCE(TRIM(s.fkstk), '') <> 'C'
+           AND COALESCE(TRIM(s.wbstk), '') <> 'A'
            AND CAST(s.wkpsl AS DECIMAL(27,9)) > 0
         UNION ALL
-        /* ⑦-4 900：odss900_ztsd033（wkpsl/erdat_f/posnn 为数值/日期型） */
+        /* ⑦-4 900：odss900_ztsd033（wkpsl/erdat_f/posnn 为数值/日期型；过滤加 wbstk<>'A'，1224 确认） */
         SELECT '900' AS sys_no, s.mandt, s.werks, s.matnr
              , s.kunnr AS cust_code
              , CAST(s.auart AS VARCHAR(4)) AS order_type
@@ -626,6 +641,7 @@ SELECT
              , CAST(CAST(s.posnn AS BIGINT) AS VARCHAR(10)) AS bill_line
           FROM ods.odss900_ztsd033 s
          WHERE COALESCE(TRIM(s.fkstk), '') <> 'C'
+           AND COALESCE(TRIM(s.wbstk), '') <> 'A'
            AND s.wkpsl > 0
        ) b
   /* MBEWH 取价：按账套 union（600/700/800/900），取目标期间当期，同 matnr+bwkey 多行取 bwtar 为空者优先 */
@@ -696,7 +712,7 @@ INSERT INTO test.dwd_fi_mr_inv_stock_detail_mi
   dt_month, `year`, `month`
 , company_code, werks_code, lgort_code, material_code
 , type_src, system_src, ods_src, data_form, stock_status
-, order_type, cust_mdm_code, cust_mdm_name
+, order_type, cust_supp_type, cust_mdm_code, cust_mdm_name
 , qty, inv_bcy_amt, price_bcy_amt, price_unit, price_src, unit_code, currency_code
 , stock_dt, biz_dt, acct_src_code, acct_ma_code, waixie_caliber
 , src_bill_no, src_bill_line, is_delete, duty_user_name
@@ -720,7 +736,8 @@ SELECT
     , CAST('MAT' AS VARCHAR(10))                                              AS data_form  /* 数据形态：常量 'MAT' */
     , CAST('非在库' AS VARCHAR(20))                                           AS stock_status  /* 库存状态：未交货行无库位 → 非在库 */
     , CAST(NULL AS VARCHAR(4))                                                AS order_type  /* 订单类型：⑧ 无 → 留空 */
-    , CAST(COALESCE(TRIM(b.lifnr), '') AS VARCHAR(20))                         AS cust_mdm_code  /* 客商编码：★lifnr 供应商 */
+    , CAST('S' AS VARCHAR(4))                                                 AS cust_supp_type  /* 客商类型：ZLAGRIR02 采购在途为供应商 → 固定 S */
+    , CAST(LTRIM(COALESCE(TRIM(b.lifnr), ''), '0') AS VARCHAR(20))                         AS cust_mdm_code  /* 客商编码：★lifnr 供应商；12-23 去前缀0 LTRIM */
     , CAST(sup.supplier_name AS VARCHAR(200))                                 AS cust_mdm_name  /* 客商名称：◐按 lifnr 关联 dw.dim_supplier_base_info_dd 取 supplier_name */
     , CAST(COALESCE(b.qty, 0) AS DECIMAL(27,9))                                AS qty  /* 数量：◐menge - mengr（未交数量） */
     , CAST(COALESCE(b.amt, 0) AS DECIMAL(27,9))                                AS inv_bcy_amt  /* 库存金额：★dmbgr（本币，直取，不用 MBEWH） */
@@ -792,7 +809,7 @@ INSERT INTO test.dwd_fi_mr_inv_stock_detail_mi
   dt_month, `year`, `month`
 , company_code, werks_code, lgort_code, material_code
 , type_src, system_src, ods_src, data_form, stock_status
-, order_type, cust_mdm_code, cust_mdm_name
+, order_type, cust_supp_type, cust_mdm_code, cust_mdm_name
 , qty, inv_bcy_amt, price_bcy_amt, price_unit, price_src, unit_code, currency_code
 , stock_dt, biz_dt, acct_src_code, acct_ma_code, waixie_caliber
 , src_bill_no, src_bill_line, is_delete, duty_user_name
@@ -816,7 +833,8 @@ SELECT
     , CAST('MAT' AS VARCHAR(10))                                              AS data_form  /* 数据形态：常量 'MAT' */
     , CAST('非在库' AS VARCHAR(20))                                           AS stock_status  /* 库存状态：无库位 → 非在库 */
     , CAST(NULL AS VARCHAR(4))                                                AS order_type  /* 订单类型：⑨ 无 → 留空 */
-    , CAST(COALESCE(TRIM(b.lifnr), '') AS VARCHAR(20))                         AS cust_mdm_code  /* 客商编码：★ZMB005.lifnr 供应商（粒度 物料+工厂+供应商） */
+    , CAST('S' AS VARCHAR(4))                                                 AS cust_supp_type  /* 客商类型：ZMB005 理论库存为供应商 → 固定 S */
+    , CAST(LTRIM(COALESCE(TRIM(b.lifnr), ''), '0') AS VARCHAR(20))                         AS cust_mdm_code  /* 客商编码：★ZMB005.lifnr 供应商（粒度 物料+工厂+供应商）；12-23 去前缀0 LTRIM */
     , CAST(lf.name1 AS VARCHAR(200))                                          AS cust_mdm_name  /* 客商名称：◐按 lifnr 关联对应账套 LFA1 取 name1 */
     , CAST(COALESCE(b.qty, 0) AS DECIMAL(27,9))                                AS qty  /* 数量：★SUM(labst)（非限制使用的估价库存；同键多行汇总） */
     , CAST(COALESCE(b.qty, 0) * (CASE WHEN COALESCE(mb.verpr, 0) <> 0 THEN mb.verpr
