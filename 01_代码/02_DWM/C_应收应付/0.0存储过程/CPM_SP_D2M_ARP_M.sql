@@ -7,9 +7,9 @@ CREATE OR REPLACE PROCEDURE CPM_SP_D2M_ARP_M(
   /*******************************************************************************
    *                              存储过程说明
    *-----------------------------------------------------------------------------
-   * 最后更新时间：20261223 18:18
-   * 本次修改：ALTER BY 20261223 18:18 ZHOUHONG.EX 雅士高6530本公司节点HQ固定1001计入集团内部，对方侧不享受特例。
-   * 上次修改：ALTER BY 20261221 16:55 ZHOUHONG.EX SELECT * 改为显式字段，逻辑不变。
+   * 最后更新时间：20261224 18:15
+   * 本次修改：ALTER BY 20261224 18:15 ZHOUHONG.EX 其他应收款利润中心按新旧利润中心映射表BATCH_ID=4转换。
+   * 上次修改：ALTER BY 20261223 18:18 ZHOUHONG.EX 雅士高6530本公司节点HQ固定1001计入集团内部，对方侧不享受特例。
    *
    * 过程名称  ：CPM_SP_D2M_ARP_M
    * 功能描述  ：DWD->DWM往来账龄数据抽取
@@ -17,6 +17,7 @@ CREATE OR REPLACE PROCEDURE CPM_SP_D2M_ARP_M(
    * 目标表    ：AW_MR9_ARPM01_000001
    *
    * 修改历史：
+   *   ALTER BY 20261224 18:15 ZHOUHONG.EX 其他应收款利润中心按新旧利润中心映射表BATCH_ID=4转换。
    *   ALTER BY 20261223 18:18 ZHOUHONG.EX 雅士高6530本公司节点HQ固定1001计入集团内部，对方侧不享受特例。
    *   ALTER BY 20261221 16:55 ZHOUHONG.EX SELECT * 改为显式字段，逻辑不变。
    *   ALTER BY 20261203 14:10 SHIQINGFENG.EX 出库退货取数限定公司范围，6752只取出库、26%只取退货。
@@ -2002,6 +2003,43 @@ BEGIN
                     WHEN A.D_ADJ_TYPE = 'ARP_01_000' THEN 'Y'
                     ELSE 'N'
                   END
+     );
+END;
+  /* ALTER BY 20261224 18:15 ZHOUHONG.EX 其他应收款利润中心按新旧利润中心映射表BATCH_ID=4转换。 */
+BEGIN
+  /* 其他应收款旧利润中心按新旧映射表BATCH_ID=4替换为新利润中心。 */
+  UPDATE AW_MR9_ARPM01_000001 T
+     SET COD_DEST2 = (
+           SELECT MAX(TRIM(PM.PROFITCENTER_CODE))
+             FROM TGK_FIMA_HISENSE.DIM_RULE_FI_MR_AR_PROFIT_MAPPING PM
+            WHERE TRIM(PM.BATCH_ID) = '4'
+              AND PM.VALID_FR <= V_YEARMONTH
+              AND NVL(PM.VALID_TO, '999999') >= V_YEARMONTH
+              AND LTRIM(TRIM(PM.SRC_PROFITCENTER_CODE), '0') = LTRIM(TRIM(T.COD_DEST2), '0')
+         )
+       , T.DATEUPD = SYSDATE
+       , T.USERUPD = SESSION_USER
+   WHERE T.COD_SCENARIO = V_SCENARIO
+     AND T.COD_PERIODO = V_PERIODO
+     AND T.LE_AGE_FLAG = 'OR'
+     AND T.PROVENIENZA = 'CPM_SP_D2M_ARP_M'
+     AND EXISTS (
+           SELECT 1 AS MATCH_FLAG
+             FROM SESSION_AZIENDA_LIST S
+            WHERE S.SESSION_ID = V_SESSION_ID
+              AND S.ELEM = T.COD_AZIENDA
+              AND S.LOCK_FLAG = CASE
+                    WHEN T.SRC_DETAIL IN ('ORG_ZZT003', 'ORG_XH', 'ZTSO04_CK', 'ZTSO04_TH', 'ZZT003_ADJ') THEN 'Y'
+                    ELSE 'N'
+                  END
+     )
+     AND EXISTS (
+           SELECT 1 AS MATCH_FLAG
+             FROM TGK_FIMA_HISENSE.DIM_RULE_FI_MR_AR_PROFIT_MAPPING PM
+            WHERE TRIM(PM.BATCH_ID) = '4'
+              AND PM.VALID_FR <= V_YEARMONTH
+              AND NVL(PM.VALID_TO, '999999') >= V_YEARMONTH
+              AND LTRIM(TRIM(PM.SRC_PROFITCENTER_CODE), '0') = LTRIM(TRIM(T.COD_DEST2), '0')
      );
 END;
   /* 目标表装载完成，提交事务。 */
