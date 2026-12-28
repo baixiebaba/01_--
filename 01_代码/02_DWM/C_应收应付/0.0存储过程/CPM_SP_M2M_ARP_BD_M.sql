@@ -1163,49 +1163,54 @@ BEGIN
     /* 汇总上月同公司、客户和利润中心的期末坏账金额。 */
     LAST_MONTH_DATA AS (
       /* ALTER BY 20261228 11:00 SHIQINGFENG.EX 上月坏账按类别匹配（管理对ZAMOUNT、分公司对ZAMOUNT_L2），并按对应口径标识在代码内转换科目。 */
-      SELECT COD_CATEGORIA, COD_AZIENDA
-          , CASE
-                WHEN COD_CATEGORIA = 'ZAMOUNT' THEN CASE ME_AGE_FLAG
-                    WHEN 'AR' THEN '1122000000'
-                    WHEN 'OR' THEN '122101F'
-                    WHEN 'AS' THEN '1123000000'
-                    WHEN 'CA' THEN '1460000000'
-                    WHEN 'RF' THEN '1124001000'
-                    WHEN 'AP' THEN '2202000000'
-                    WHEN 'OP' THEN '224199F'
-                    WHEN 'AC' THEN '2203000000'
-                    WHEN 'CL' THEN '2204000000'
-                    WHEN 'A9' THEN '1910000A70'
-                    WHEN 'A10' THEN '1531000000'
+      SELECT COD_CATEGORIA, COD_AZIENDA, BD_CONTO, CUST_CODE, COD_DEST2
+          , SUM(BD_AFAL_0_AMT) LM_BD_AFAL_0_AMT
+        FROM (
+          /* Oracle的GROUP BY不支持列别名，先在内层按口径标识转换科目，外层再按BD_CONTO汇总。 */
+          SELECT COD_CATEGORIA, COD_AZIENDA
+              , CASE
+                    WHEN COD_CATEGORIA = 'ZAMOUNT' THEN CASE ME_AGE_FLAG
+                        WHEN 'AR' THEN '1122000000'
+                        WHEN 'OR' THEN '122101F'
+                        WHEN 'AS' THEN '1123000000'
+                        WHEN 'CA' THEN '1460000000'
+                        WHEN 'RF' THEN '1124001000'
+                        WHEN 'AP' THEN '2202000000'
+                        WHEN 'OP' THEN '224199F'
+                        WHEN 'AC' THEN '2203000000'
+                        WHEN 'CL' THEN '2204000000'
+                        WHEN 'A9' THEN '1910000A70'
+                        WHEN 'A10' THEN '1531000000'
+                        ELSE COD_CONTO
+                    END
+                    WHEN COD_CATEGORIA = 'ZAMOUNT_L2' THEN CASE MB_AGE_FLAG
+                        WHEN 'AR' THEN '1122000000'
+                        WHEN 'OR' THEN '122101F'
+                        WHEN 'AS' THEN '1123000000'
+                        WHEN 'CA' THEN '1460000000'
+                        WHEN 'RF' THEN '1124001000'
+                        WHEN 'AP' THEN '2202000000'
+                        WHEN 'OP' THEN '224199F'
+                        WHEN 'AC' THEN '2203000000'
+                        WHEN 'CL' THEN '2204000000'
+                        WHEN 'A9' THEN '1910000A70'
+                        WHEN 'A10' THEN '1531000000'
+                        ELSE COD_CONTO
+                    END
                     ELSE COD_CONTO
-                END
-                WHEN COD_CATEGORIA = 'ZAMOUNT_L2' THEN CASE MB_AGE_FLAG
-                    WHEN 'AR' THEN '1122000000'
-                    WHEN 'OR' THEN '122101F'
-                    WHEN 'AS' THEN '1123000000'
-                    WHEN 'CA' THEN '1460000000'
-                    WHEN 'RF' THEN '1124001000'
-                    WHEN 'AP' THEN '2202000000'
-                    WHEN 'OP' THEN '224199F'
-                    WHEN 'AC' THEN '2203000000'
-                    WHEN 'CL' THEN '2204000000'
-                    WHEN 'A9' THEN '1910000A70'
-                    WHEN 'A10' THEN '1531000000'
-                    ELSE COD_CONTO
-                END
-                ELSE COD_CONTO
-            END BD_CONTO
-          , CUST_CODE, COD_DEST2, SUM(BD_AFAL_0_AMT) LM_BD_AFAL_0_AMT
-        FROM AW_MR9_ARPM02_000001
-      WHERE COD_SCENARIO = V_LM_SCENARIO
-        AND COD_PERIODO = V_LM_PERIODO
-        AND COD_CATEGORIA IN ('ZAMOUNT', 'ZAMOUNT_L2')
-        AND COD_AZIENDA IN (
-              SELECT ELEM
-                FROM SESSION_AZIENDA_LIST
-               WHERE SESSION_ID = V_SESSION_ID
+                END AS BD_CONTO
+              , CUST_CODE, COD_DEST2, BD_AFAL_0_AMT
+            FROM AW_MR9_ARPM02_000001
+           WHERE COD_SCENARIO = V_LM_SCENARIO
+             AND COD_PERIODO = V_LM_PERIODO
+             AND COD_CATEGORIA IN ('ZAMOUNT', 'ZAMOUNT_L2')
+             AND COD_AZIENDA IN (
+                   SELECT ELEM
+                     FROM SESSION_AZIENDA_LIST
+                    WHERE SESSION_ID = V_SESSION_ID
+             )
         )
-      GROUP BY COD_CATEGORIA, COD_AZIENDA, BD_CONTO, CUST_CODE, COD_DEST2
+       GROUP BY COD_CATEGORIA, COD_AZIENDA, BD_CONTO, CUST_CODE, COD_DEST2
     ),
     /* 计算各账龄分摊金额、期末坏账金额及计提方式。 */
     CALCULATION_RESULT AS (
