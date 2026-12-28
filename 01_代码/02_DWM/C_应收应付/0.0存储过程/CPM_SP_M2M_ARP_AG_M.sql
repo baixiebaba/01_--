@@ -7,9 +7,9 @@
     /*******************************************************************************
     *                              存储过程说明
     *-----------------------------------------------------------------------------
-    * 最后更新时间：20261221 17:31
-    * 本次修改：ALTER BY 20261221 17:31 ZHOUHONG.EX 补改 RESULT_FACT 的 R.* 为显式字段，逻辑不变。
-    * 上次修改：ALTER BY 20261221 16:55 ZHOUHONG.EX SELECT * 改为显式字段，逻辑不变。
+    * 最后更新时间：20261228 11:00
+    * 本次修改：ALTER BY 20261228 11:00 SHIQINGFENG.EX 末尾新增分公司口径ZAMOUNT_L2数据插入（限定分公司公司范围，带出取数标识）。
+    * 上次修改：ALTER BY 20261221 17:31 ZHOUHONG.EX 补改 RESULT_FACT 的 R.* 为显式字段，逻辑不变。
     *
     * 过程名称  ：CPM_SP_M2M_ARP_AG_M
     * 功能描述  ：ARPM01往来账龄计算底稿平铺为ARPM02账龄结果表
@@ -17,6 +17,7 @@
     * 目标表    ：AW_MR9_ARPM02_000001
     *
     * 修改历史：
+    *   ALTER BY 20261228 11:00 SHIQINGFENG.EX 末尾新增分公司口径ZAMOUNT_L2数据插入（限定分公司公司范围，带出取数标识）。
     *   ALTER BY 20261221 17:31 ZHOUHONG.EX 补改 RESULT_FACT 的 R.* 为显式字段，逻辑不变。
     *   ALTER BY 20261221 16:55 ZHOUHONG.EX SELECT * 改为显式字段，逻辑不变。
     *   ALTER BY 20261126 19:30 SHIQINGFENG.EX 新增
@@ -2851,6 +2852,260 @@
     INSERT INTO ZTAB_CPM_LOG(CPM , STEP , EXECTIME , CREATEBY , COD_SCENARIO , COD_PERIODO , COD_AZIENDA)
     VALUES ('CPM_SP_M2M_ARP_AG_M' , 'TOV取数标识更新完成' , SYSDATE , SESSION_USER , V_SCENARIO , V_PERIODO , V_AZIENDA);
     COMMIT;
+    /* 分公司口径数据：复制本期间账龄结果行（限定分公司公司范围），类别置为ZAMOUNT_L2，供坏账按分公司口径单独计算。 */
+    BEGIN
+      /* ALTER BY 20261228 11:00 SHIQINGFENG.EX 新增分公司口径ZAMOUNT_L2数据插入。 */
+      INSERT INTO AW_MR9_ARPM02_000001 (
+          OID
+        , COD_SCENARIO
+        , COD_PERIODO
+        , COD_AZIENDA
+        , COD_CONTO
+        , COD_CATEGORIA
+        , CUST_CODE
+        , CUST_NAME
+        , CUST_HEAD_CODE
+        , CUST_HEAD_NAME
+        , CUST_BRANCH_CODE
+        , CUST_BRANCH_NAME
+        , COD_AZI_CTP
+        , COUNTRY_CODE
+        , COUNTRY_NAME
+        , LE_AGE_FLAG
+        , IS_REC_LG
+        , ME_AGE_FLAG
+        , IS_REC_ME
+        , MB_AGE_FLAG
+        , IS_REC_MB
+        , GRP_SCOPE
+        , NATURE_L1_NAME
+        , NATURE_L2_NAME
+        , NATURE_L3_NAME
+        , D_CHANNEL
+        , D_CHANNEL_BU
+        , D_CC_CUSTGRP
+        , D_ONOFFLINE
+        , COD_DEST2
+        , COD_DEST3
+        , D_SALE_DEPT
+        , TAX_RATE
+        , COD_VALUTA
+        , COD_VALUTA_ORIGINARIA
+        , BY_BCY_0_AMT
+        , LM_BCY_0_AMT
+        , BCY_0_AMT
+        , BCY_1_AMT
+        , BCY_2_AMT
+        , BCY_3_AMT
+        , BCY_4_AMT
+        , BCY_5_AMT
+        , BCY_6_AMT
+        , BCY_7_AMT
+        , BCY_8_AMT
+        , BCY_9_AMT
+        , BCY_10_AMT
+        , BCY_11_AMT
+        , BCY_12_AMT
+        , BCY_13_AMT
+        , BCY_14_AMT
+        , BCY_15_AMT
+        , QCY_0_AMT
+        , QCY_1_AMT
+        , QCY_2_AMT
+        , QCY_3_AMT
+        , QCY_4_AMT
+        , QCY_5_AMT
+        , QCY_6_AMT
+        , QCY_7_AMT
+        , QCY_8_AMT
+        , QCY_9_AMT
+        , QCY_10_AMT
+        , QCY_11_AMT
+        , QCY_12_AMT
+        , QCY_13_AMT
+        , QCY_14_AMT
+        , QCY_15_AMT
+        , SHP_NINV_AMT
+        , RET_NTRF_AMT
+        , BCY_ADJ_INCL_0_AMT
+        , BCY_ADJ_INCL_1_AMT
+        , BCY_ADJ_INCL_2_AMT
+        , BCY_ADJ_INCL_3_AMT
+        , BCY_ADJ_INCL_4_AMT
+        , BCY_ADJ_INCL_5_AMT
+        , BCY_ADJ_INCL_6_AMT
+        , BCY_ADJ_INCL_7_AMT
+        , BCY_ADJ_INCL_8_AMT
+        , BCY_ADJ_INCL_9_AMT
+        , BCY_ADJ_INCL_10_AMT
+        , BCY_ADJ_INCL_11_AMT
+        , BCY_ADJ_INCL_12_AMT
+        , BCY_ADJ_INCL_13_AMT
+        , BCY_ADJ_INCL_14_AMT
+        , BCY_ADJ_INCL_15_AMT
+        , BCY_ADJ_EXCL_0_AMT
+        , OVERDUE_0_AMT
+        , OVERDUE_1_AMT
+        , OVERDUE_2_AMT
+        , OVERDUE_3_AMT
+        , OVERDUE_4_AMT
+        , OVERDUE_5_AMT
+        , OVERDUE_6_AMT
+        , OVERDUE_7_AMT
+        , OVERDUE_8_AMT
+        , OVERDUE_9_AMT
+        , INV_SAMPLE_AMT
+        , EPAY_AMT
+        , ECLS_AMT
+        , UREB_AMT
+        , UFEE_AMT
+        , PAY_TERM_CODE
+        , PAY_TERM_DESC
+        , CLOSING_RATE_BCY_AMT
+        , POSTING_RATE_BCY_AMT
+        , EXCHANGE_RATE_EVAL_FLAG
+        , TH_FX_EVAL_AMT
+        , CURRENCY_ACCT_DETAIL
+        , ADJ_REB_AMT
+        , ADJ_RET_AMT
+        , TOV_FLAG
+        , PROVENIENZA
+        , DATEUPD
+        , USERUPD
+      )
+      SELECT NEWID() AS OID
+        , S.COD_SCENARIO
+        , S.COD_PERIODO
+        , S.COD_AZIENDA
+        , S.COD_CONTO
+        , 'ZAMOUNT_L2' AS COD_CATEGORIA
+        , S.CUST_CODE
+        , S.CUST_NAME
+        , S.CUST_HEAD_CODE
+        , S.CUST_HEAD_NAME
+        , S.CUST_BRANCH_CODE
+        , S.CUST_BRANCH_NAME
+        , S.COD_AZI_CTP
+        , S.COUNTRY_CODE
+        , S.COUNTRY_NAME
+        , S.LE_AGE_FLAG
+        , S.IS_REC_LG
+        , S.ME_AGE_FLAG
+        , S.IS_REC_ME
+        , S.MB_AGE_FLAG
+        , S.IS_REC_MB
+        , S.GRP_SCOPE
+        , S.NATURE_L1_NAME
+        , S.NATURE_L2_NAME
+        , S.NATURE_L3_NAME
+        , S.D_CHANNEL
+        , S.D_CHANNEL_BU
+        , S.D_CC_CUSTGRP
+        , S.D_ONOFFLINE
+        , S.COD_DEST2
+        , S.COD_DEST3
+        , S.D_SALE_DEPT
+        , S.TAX_RATE
+        , S.COD_VALUTA
+        , S.COD_VALUTA_ORIGINARIA
+        , S.BY_BCY_0_AMT
+        , S.LM_BCY_0_AMT
+        , S.BCY_0_AMT
+        , S.BCY_1_AMT
+        , S.BCY_2_AMT
+        , S.BCY_3_AMT
+        , S.BCY_4_AMT
+        , S.BCY_5_AMT
+        , S.BCY_6_AMT
+        , S.BCY_7_AMT
+        , S.BCY_8_AMT
+        , S.BCY_9_AMT
+        , S.BCY_10_AMT
+        , S.BCY_11_AMT
+        , S.BCY_12_AMT
+        , S.BCY_13_AMT
+        , S.BCY_14_AMT
+        , S.BCY_15_AMT
+        , S.QCY_0_AMT
+        , S.QCY_1_AMT
+        , S.QCY_2_AMT
+        , S.QCY_3_AMT
+        , S.QCY_4_AMT
+        , S.QCY_5_AMT
+        , S.QCY_6_AMT
+        , S.QCY_7_AMT
+        , S.QCY_8_AMT
+        , S.QCY_9_AMT
+        , S.QCY_10_AMT
+        , S.QCY_11_AMT
+        , S.QCY_12_AMT
+        , S.QCY_13_AMT
+        , S.QCY_14_AMT
+        , S.QCY_15_AMT
+        , S.SHP_NINV_AMT
+        , S.RET_NTRF_AMT
+        , S.BCY_ADJ_INCL_0_AMT
+        , S.BCY_ADJ_INCL_1_AMT
+        , S.BCY_ADJ_INCL_2_AMT
+        , S.BCY_ADJ_INCL_3_AMT
+        , S.BCY_ADJ_INCL_4_AMT
+        , S.BCY_ADJ_INCL_5_AMT
+        , S.BCY_ADJ_INCL_6_AMT
+        , S.BCY_ADJ_INCL_7_AMT
+        , S.BCY_ADJ_INCL_8_AMT
+        , S.BCY_ADJ_INCL_9_AMT
+        , S.BCY_ADJ_INCL_10_AMT
+        , S.BCY_ADJ_INCL_11_AMT
+        , S.BCY_ADJ_INCL_12_AMT
+        , S.BCY_ADJ_INCL_13_AMT
+        , S.BCY_ADJ_INCL_14_AMT
+        , S.BCY_ADJ_INCL_15_AMT
+        , S.BCY_ADJ_EXCL_0_AMT
+        , S.OVERDUE_0_AMT
+        , S.OVERDUE_1_AMT
+        , S.OVERDUE_2_AMT
+        , S.OVERDUE_3_AMT
+        , S.OVERDUE_4_AMT
+        , S.OVERDUE_5_AMT
+        , S.OVERDUE_6_AMT
+        , S.OVERDUE_7_AMT
+        , S.OVERDUE_8_AMT
+        , S.OVERDUE_9_AMT
+        , S.INV_SAMPLE_AMT
+        , S.EPAY_AMT
+        , S.ECLS_AMT
+        , S.UREB_AMT
+        , S.UFEE_AMT
+        , S.PAY_TERM_CODE
+        , S.PAY_TERM_DESC
+        , S.CLOSING_RATE_BCY_AMT
+        , S.POSTING_RATE_BCY_AMT
+        , S.EXCHANGE_RATE_EVAL_FLAG
+        , S.TH_FX_EVAL_AMT
+        , S.CURRENCY_ACCT_DETAIL
+        , S.ADJ_REB_AMT
+        , S.ADJ_RET_AMT
+        , S.TOV_FLAG
+        , 'CPM_SP_M2M_ARP_AG_M' AS PROVENIENZA
+        , SYSDATE AS DATEUPD
+        , SESSION_USER AS USERUPD
+      FROM AW_MR9_ARPM02_000001 S
+      WHERE S.COD_SCENARIO = V_SCENARIO
+        AND S.COD_PERIODO = V_PERIODO
+        AND S.COD_CATEGORIA = 'ZAMOUNT'
+        AND S.COD_AZIENDA IN (
+              SELECT ELEM
+                FROM SESSION_AZIENDA_LIST
+                WHERE SESSION_ID = V_SESSION_ID
+        )
+        /* 分公司口径只取分公司账龄标识命中的行（A10为TOV长期应收周转使用）。 */
+        AND S.MB_AGE_FLAG IN ('AR', 'OR', 'CA', 'A10')
+        /* 分公司口径限定公司范围：23%、26%、6701-6745、6801-6889（排除6847）。 */
+        AND (   S.COD_AZIENDA LIKE '23%'
+             OR S.COD_AZIENDA LIKE '26%'
+             OR S.COD_AZIENDA BETWEEN '6701' AND '6745'
+             OR (S.COD_AZIENDA BETWEEN '6801' AND '6889' AND S.COD_AZIENDA <> '6847'));
+    END;
     /* 20261105 新增是否存续字段更新 */
     CPM_SP_D2M_ARP_EXS(P_SCENARIO , P_PERIODO , P_AZIENDA , SESSION_USER);
 
