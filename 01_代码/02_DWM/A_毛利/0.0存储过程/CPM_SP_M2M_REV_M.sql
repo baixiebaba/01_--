@@ -4,11 +4,74 @@ CREATE OR REPLACE PROCEDURE CPM_SP_M2M_REV_M(
   P_AZIENDA     IN VARCHAR2,
   SESSION_USER  IN VARCHAR2
 ) AS
-/******
-当前版本 ： V4.9  更新人：LIYIFAN1.EX  更新时间：20261118 14:58 更新完成
-上一版信息: V4.8  更新人：SHEXUANXUAN.EX  更新时间：20261107 11.01 更新完成
+/******CPM_SP_M2M_REV_M - 合并收入成本表取数
 
-最后修改时间: 
+当前版本 ：  V7.3  更新人：SONGYAOHUI.EX 更新时间：20261225 17:00 更新完成
+上一版信息:   V7.2  更新人：FENGJIANFENG.EX 更新时间：20261224 09:40 更新完成
+
+最后修改时间:
+  V7.3 ALTER BY 20261225 17:00 SONGYAOHUI.EX MGT202612230013 取消0103利润中心限制
+  V7.2 ALTER BY 20261224 09:40 FENGJIANFENG.EX 20261224FJF_ADD REV005_STEP_1 正式表INSERT新增D_STORE_TYPE字段透传（临时处理）
+  V7.1 ALTER BY 20261223 18:46 FENGJIANFENG.EX 20261223FJF_ADD REV005_STEP_1 二期分公司新增13字段全链透传，政策分摊排除调整类型PLC_ALLOT.0002
+  V7.0 ALTER BY 20261221 17:59 FENGJIANFENG.EX 20261221FJF_ADD REV005_STEP_5（计算原始及合并调整数据）涉及分公司划拨类别的，都放到单体收入、成本、销量调整数，里，其中分公司划拨类别 按照GA00_PA%判断
+  V6.9 ALTER BY 20261215 16:33 FENGJIANFENG.EX 20261215FJF_ADD REV005_STEP_999 二期新增维度特殊处理 新增逻辑取数
+  V6.8 ALTER BY 20261211 15:54 XIAOYACHAO.EX 公司三级分类下沉规则：客户2030797→F4 的公司范围补6800，与D表presum一致
+  V6.7 ALTER BY 20261211 15:51 XIAOYACHAO.EX 合并层手工调整数(HB_ADJM01)公司三级分类取消先按客商取MDG三级分类，直接走D表逻辑（下沉→电商BU渠道→售达方/客商）
+  V6.6 ALTER BY 20261208 14:56 SONGYAOHUI.EX 6015公司不判断对方公司
+  V6.5 ALTER BY lc 20261206 14:13 取消对方公司是中国区公司，不生成成本抵消数
+  V6.4 ALTER BY LC 20261206 11:36 中国区逻辑取消
+  V6.3 ALTER BY XIAOYACHAO.EX 20261205 18:23 REV005_STEP_6.0（抵消前对方公司处理） 对方公司置空的业务分类IN列表在OPTY025后增加OPTY041
+  V6.2 ALTER BY LC 20261205 16:53 成本分摊剔除放在更新前
+  V6.1 ALTER BY SHEXUANXUAN.EX 20261205 12:16 REV005_STEP_6.0（抵消前对方公司处理） 把OPTY025品线挂链对方公司放空，
+               2910公司合并收入政策计算特殊处理取消
+  V6.0 ALTER BY LIYIFAN1.EX 20261204 18:24 REV005_STEP_3.3（日立成本更新）新增限制条件管法差异项字段为空或为ZZZZ
+  V5.9 ALTER BY FENGJIANFENG.EX 20261202 16:11 REV005_STEP_999 S101改为SI01
+  v5.8 alter by shiqingfeng.ex 20261201 14:20 SHIQINGFENG.EX 修改更新条件
+  v5.7 ALTER BY LICHENG.EX 20261130 14:55 【客商物料维度补充MERGE：统一客户组名称/编码对业务分类OPTY040且调整类型REV_01_221的行不更新，保留目标表原值，与D2M_REV_M同口径】
+  v5.6 ALTER BY FENGJIANFENG.EX 20261130  13:45 20261130_FJFADD新增中国区渠道BU字段取数
+  V5.5 ALTER BY LICHENG.EX 20261130 11:33 中国区事业部成本11月上线
+  V5.4 ALTER BY LICHENG.EX 20261129 17:53 OPTY061 对方公司置空，把 'OPTY061' 加回 IN 列表
+  V5.3 20261126 15:27 FENGJIANFENG.EX 20261126FJF_ADD DIM_RULE_MRS_MR3_CHANNEL_BU_RELATION新增生效时间限制
+  V5.2 20261120 SONGYAOHUI.EX 视像与 TVS 公司范围拆分
+            背景：原程序判视像用 P_AZIENDA LIKE 2 开头或 163 开头，TVS 的 2907-2910 也以 2 开头，
+                  于是两者共用一个口径：传 2910 会把全部视像公司装进 SESSION_AZIENDA_LIST，
+                  传视像也会把 TVS 四家装进来，两边互相删掉重算。
+                  而事业部层算分摊取的是配置表 COD_BG=BG001_BU001，里面没有 2907-2910，
+                  结果 TVS 的行被当视像删掉重算，重算时事业部层又覆盖不到它，
+                  BEG_UNREAL_GP / END_UNREAL_GP 一直是空，被成本口径里的 NVL 吃成 0，静默少算。
+            改动：
+            1. 新增局部变量 V_FLAG_SX / V_FLAG_TVS，在参数展开之前算好本次是视像批次还是 TVS 批次。
+               视像范围改以配置表 AW_RUL_ATSMAP_000001 的 COD_BG=CXC010 当期有效记录为准；
+               TVS 为固定四家 2907 / 2908 / 2909 / 2910。
+            2. SESSION_AZIENDA_LIST 与 V_AZIENDA 两处取数的视像分支，拆成视像与 TVS 两个分支。
+               入参是 SX 或落在 CXC010 内，输出 CXC010 全部公司（调度只会传 SX，不会传 CXC010）；
+               入参含 2907 / 2908 / 2909 / 2910 任一家，输出 TVS 四家全部（调度传标准四位公司码，不传 TVS）。
+            3. V_ENTITY 判断新增 TVS 分支，且 TVS 判在视像之前，否则仍被视像分支吃掉。
+               V_ENTITY=TVS 时 CTE_L1_BU 走 ELSE 返回空串，事业部层整段不生效，即 TVS 只跑单体。
+            4. TMP_TABLE_ENT 的 SX 桶排除 TVS 四家，另新增 TVS 桶；
+               政策分摊的 18 处归类 CASE 在 LIKE 2 开头分支之前插入 TVS 分支。
+            口径变化（只有这一处，其余均为等价拆分）：
+               视像与 TVS 之间不再按同事业部互相剔除，视像卖给 TVS 的收入进政策分摊分母。
+               TVS 四家内部互相交易仍按同事业部剔除，与原来一致。
+            5.m21表MA_SALE_COGS现在取自m01的同名字段，现在要把m21的MA_SALE_COGS取值改为m01的MA_SALE_COGS+NM_MA_SALE_COGS
+            未改动：
+               产销存打标（REV005_STEP_9 / IS_PSC / COD_BG / IS_BG_PL）一行未动；
+               V4.9 新增的日立合并层成本分摊（BSFT 步骤 3-2）一行未动；
+               全部 BG001_BU001 相关语句一行未动（23 处活代码），其中 20 处所在语句都用
+               SESSION_AZIENDA_LIST 限定范围，单跑 TVS 时交集为空、不命中；
+               剩下 3 处同属事业部层那一条 MERGE，靠 CTE_L1_AZI 定范围，V_ENTITY=TVS 时为空集；
+               2910 的既有专属逻辑（1.6 考核收入、2910 政策记账、2910 端到端合并成本）一行未动，
+               它们仍只认 2910 单家，不扩到 2907-2909。
+            。
+
+  20261120 14:35 LIYIFAN1.EX 第 9 步计算合并成本：外销非内部流转分支补「总账成本分摊」（OTH_ASSESS_COST）：
+            端到端 MANG_COST：外销非内部流转分支（FAC_EXTERNAL_SALE_COST + IM_SALE_COST + 期末未实现 - 期初未实现
+              + CADJ_COST）追加 OTH_ASSESS_COST；1098/2910 的追加项写在其后，一并带上；HB_ADJM01 分支按文档不加。
+            工厂端 FAC_MANG_COST：外销 5 个分支全部补 OTH_ASSESS_COST —— 6002、6015、对方=6002（万高）、
+              对方=6015、通用非内部流转；6002 且利润中心 101185000 的置零分支保持 0 不变。
+            内销三分支（日立/冰洗空调、显示、非电冰空）原本已含 OTH_ASSESS_COST，本次未改。
+            工厂端未取 CADJ_COST：按文档 E17「此处没有取合并成本调整」的现状保留，后续如需要再补。
+  20261119 18:00 REV005_STEP_1.2-1.5业务分类OPTY025不作为政策分摊因子
   20261118 14:58 LIYIFAN1.EX V4.9 新增「日立合并层成本分摊（BSFT）」（步骤 3-2，位置在「3 日立成本轧差」之后、END IF 之前）：
             ① 待分摊五场景：①②总账内销/外销、③物料差异取老管报 TGK_GB_HISENSE.V_HITACH_ZXSLR_CONS
               （按 MATNR 伪物料名区分内外销），④管法差、⑤手工调整取本表 TEMP（均要求物料为空）；
@@ -94,7 +157,7 @@ CREATE OR REPLACE PROCEDURE CPM_SP_M2M_REV_M(
             整组因子被清空时政策不再打标，回落 1.4 段1「未分配政策」，金额不丢。
   20261022 LIYIFAN1.EX REV005_STEP_2-4 古洛尼合并层还原
   20261022 FENGJIANFENG.ex 20261022fjf_add REV005_STEP_999 二期新增维度处理
-  20261021 LIYIFAN1.EX  REV005_STEP_2-3 研发费用品类间调整-事业部层 
+  20261021 LIYIFAN1.EX  REV005_STEP_2-3 研发费用品类间调整-事业部层
   20261020 10:58 licheng.ex REV005_STEP_1（单体-收入、政策）：新增 1.6 段，公司 2910 的考核收入 ASSESSED_REV 取数。
             公式：ASSESSED_REV = ORG_REV - POLICY_AMT + POLICY_CASH_PD
                   （【收入金额(含折扣)-净收入】-【政策计提】+【政策兑现】），其余公司维持原 NULL 口径。
@@ -174,6 +237,12 @@ CREATE OR REPLACE PROCEDURE CPM_SP_M2M_REV_M(
   V_ERROR_MSG      VARCHAR2(4000);--错误信息
   V_SESSION_ID  NUMBER;
   V_FLAG  NUMBER;
+  /* 以下两个标记为【视像 / TVS 拆分】新增，只在本程序内部使用，不改入参签名
+     V_FLAG_SX  = 1 表示本次是视像批次：入参为 SX，或入参里任一公司落在 CXC010 当期有效范围内
+     V_FLAG_TVS = 1 表示本次是 TVS 批次：入参里含 2907 / 2908 / 2909 / 2910 任一
+     原程序这两类公司都靠 P_AZIENDA LIKE '2%' 判定，混在一个口径里，所以单跑一边会把另一边删掉重算 */
+  V_FLAG_SX   NUMBER;   /* 是否视像批次，1=是，0=否，由 CXC010 配置判定 */
+  V_FLAG_TVS  NUMBER;   /* 是否 TVS 批次，1=是，0=否，TVS 为固定四家 2907-2910 */
 BEGIN
 -- 获取当前 Session ID
     V_SESSION_ID := SYS_CONTEXT('USERENV', 'SESSIONID');
@@ -228,6 +297,37 @@ BEGIN
                          AND T.COD_CONTO = 'ZAW_D2M_LOCK')
       ;
 
+  /* ===== 视像 / TVS 批次判定（视像 TVS 拆分 新增）=====
+     视像范围以配置表 AW_RUL_ATSMAP_000001 的 COD_BG='CXC010' 当期有效记录为准；
+     TVS 为固定四家 2907 / 2908 / 2909 / 2910，不在 BG001_BU001 里，只跑单体。
+     两个标记必须在下面 SESSION_AZIENDA_LIST 与 V_AZIENDA 取数之前算好。 */
+  SELECT COUNT(*)
+    INTO V_FLAG_SX
+    FROM TGK_FIMA_HISENSE.AW_RUL_ATSMAP_000001 SX
+   WHERE SX.COD_BG = 'CXC010'
+     AND SX.VALID_FR <= v_per0
+     AND NVL(SX.VALID_TO,'999999') >= v_per0
+     AND INSTR(','||P_AZIENDA||',' , ','||SX.COD_AZIENDA||',') > 0
+     ;
+
+  /* 调度只会传 SX，不会传 CXC010，原 IN ('CXC010','SX') 收窄为 = 'SX' */
+  IF P_AZIENDA = 'SX' THEN
+     V_FLAG_SX := 1;
+  END IF
+  ;
+
+  V_FLAG_TVS := 0;
+
+  /* TVS 调度传标准四位公司码，不传 TVS 字面量，原 P_AZIENDA = 'TVS' 判断去掉 */
+  IF INSTR(','||P_AZIENDA||',' , ',2907,') > 0
+     OR INSTR(','||P_AZIENDA||',' , ',2908,') > 0
+     OR INSTR(','||P_AZIENDA||',' , ',2909,') > 0
+     OR INSTR(','||P_AZIENDA||',' , ',2910,') > 0
+  THEN
+     V_FLAG_TVS := 1;
+  END IF
+  ;
+
   -- 公司参数赋值,除了电冰空工厂需要集体跑，其他都可以按照单家去运行
 
 INSERT INTO SESSION_AZIENDA_LIST(SESSION_ID, ELEM)
@@ -247,10 +347,31 @@ SELECT DISTINCT V_SESSION_ID,ELEM
 
       UNION ALL
 
-    SELECT DISTINCT COD_AZIENDA AS ELEM
-        FROM TGK_FIMA_HISENSE.AZIENDA
-        WHERE (P_AZIENDA = 'SX' OR P_AZIENDA LIKE '2%' OR P_AZIENDA LIKE '163%')
-          AND (COD_AZIENDA LIKE '2%' OR COD_AZIENDA LIKE '163%')
+    /* ===== 视像（视像 TVS 拆分 改）=====
+       原写法：FROM AZIENDA WHERE (P_AZIENDA='SX' OR P_AZIENDA LIKE '2%' OR P_AZIENDA LIKE '163%')
+                            AND (COD_AZIENDA LIKE '2%' OR COD_AZIENDA LIKE '163%')
+       原写法按公司码前缀取，会把 TVS 的 2907-2910 一起带进来，导致单跑 TVS 删掉视像、单跑视像删掉 TVS。
+       新写法：公司来源仍是 AZIENDA（与原程序一致），范围改由 CXC010 配置过滤。
+       入参是 SX，或入参里任一公司落在 CXC010 当期有效范围内，就输出 CXC010 全部公司。 */
+    SELECT DISTINCT AZI.COD_AZIENDA AS ELEM
+        FROM TGK_FIMA_HISENSE.AZIENDA AZI
+        WHERE V_FLAG_SX > 0
+          AND EXISTS (SELECT 1
+                        FROM TGK_FIMA_HISENSE.AW_RUL_ATSMAP_000001 SX
+                       WHERE SX.COD_BG = 'CXC010'
+                         AND SX.VALID_FR <= v_per0
+                         AND NVL(SX.VALID_TO,'999999') >= v_per0
+                         AND SX.COD_AZIENDA = AZI.COD_AZIENDA)
+
+      UNION ALL
+
+    /* ===== TVS（视像 TVS 拆分 新增）=====
+       2907 / 2908 / 2909 / 2910 固定四家。入参含四家中任一，就输出四家全部。
+       TVS 不在 BG001_BU001 里，只跑单体，不参与事业部层计算（见 CTE_L1_BU 处注释）。 */
+    SELECT DISTINCT AZI.COD_AZIENDA AS ELEM
+        FROM TGK_FIMA_HISENSE.AZIENDA AZI
+        WHERE V_FLAG_TVS > 0
+          AND AZI.COD_AZIENDA IN ('2907','2908','2909','2910')
 
       UNION ALL
 
@@ -301,10 +422,31 @@ SELECT DISTINCT V_SESSION_ID,ELEM
 
       UNION ALL
 
-    SELECT DISTINCT COD_AZIENDA AS ELEM
-        FROM TGK_FIMA_HISENSE.AZIENDA
-        WHERE (P_AZIENDA = 'SX' OR P_AZIENDA LIKE '2%' OR P_AZIENDA LIKE '163%')
-          AND (COD_AZIENDA LIKE '2%' OR COD_AZIENDA LIKE '163%')
+    /* ===== 视像（视像 TVS 拆分 改）=====
+       原写法：FROM AZIENDA WHERE (P_AZIENDA='SX' OR P_AZIENDA LIKE '2%' OR P_AZIENDA LIKE '163%')
+                            AND (COD_AZIENDA LIKE '2%' OR COD_AZIENDA LIKE '163%')
+       原写法按公司码前缀取，会把 TVS 的 2907-2910 一起带进来，导致单跑 TVS 删掉视像、单跑视像删掉 TVS。
+       新写法：公司来源仍是 AZIENDA（与原程序一致），范围改由 CXC010 配置过滤。
+       入参是 SX，或入参里任一公司落在 CXC010 当期有效范围内，就输出 CXC010 全部公司。 */
+    SELECT DISTINCT AZI.COD_AZIENDA AS ELEM
+        FROM TGK_FIMA_HISENSE.AZIENDA AZI
+        WHERE V_FLAG_SX > 0
+          AND EXISTS (SELECT 1
+                        FROM TGK_FIMA_HISENSE.AW_RUL_ATSMAP_000001 SX
+                       WHERE SX.COD_BG = 'CXC010'
+                         AND SX.VALID_FR <= v_per0
+                         AND NVL(SX.VALID_TO,'999999') >= v_per0
+                         AND SX.COD_AZIENDA = AZI.COD_AZIENDA)
+
+      UNION ALL
+
+    /* ===== TVS（视像 TVS 拆分 新增）=====
+       2907 / 2908 / 2909 / 2910 固定四家。入参含四家中任一，就输出四家全部。
+       TVS 不在 BG001_BU001 里，只跑单体，不参与事业部层计算（见 CTE_L1_BU 处注释）。 */
+    SELECT DISTINCT AZI.COD_AZIENDA AS ELEM
+        FROM TGK_FIMA_HISENSE.AZIENDA AZI
+        WHERE V_FLAG_TVS > 0
+          AND AZI.COD_AZIENDA IN ('2907','2908','2909','2910')
 
       UNION ALL
 
@@ -348,7 +490,14 @@ SELECT HIE,NODE,ELEM FROM SESSION_V_REF_DEST3_NONAME;
 IF P_AZIENDA = 'ALL' THEN V_ENTITY := 'ALL';
 ELSIF P_AZIENDA <> 'ALL' AND (','||V_AZIENDA||',' LIKE '%,62%' OR ','||V_AZIENDA||',' LIKE '%,68%') THEN V_ENTITY := 'KT';
 ELSIF P_AZIENDA <> 'ALL' AND (','||V_AZIENDA||',' LIKE '%,63%' OR ','||V_AZIENDA||',' LIKE '%,67%') THEN V_ENTITY := 'BX';
-ELSIF P_AZIENDA <> 'ALL' AND (','||V_AZIENDA||',' LIKE '%,2%' OR ','||V_AZIENDA||',' LIKE '%,163%') THEN V_ENTITY := 'SX';
+/* ===== 视像 TVS 拆分 改 =====
+   原写法：ELSIF ... ','||V_AZIENDA||',' LIKE '%,2%' OR LIKE '%,163%' THEN V_ENTITY := 'SX';
+   原写法按公司码前缀判，2907-2910 会被判成 SX。
+   现改为用上面算好的两个标记，并且 TVS 必须判在视像之前，否则还是会被视像分支吃掉。
+   V_ENTITY='TVS' 时，下面 CTE_L1_BU 的 CASE 走 ELSE 返回空串，事业部层整段自然不生效，
+   这就是 TVS 只跑单体。 */
+ELSIF P_AZIENDA <> 'ALL' AND V_FLAG_TVS > 0 THEN V_ENTITY := 'TVS';
+ELSIF P_AZIENDA <> 'ALL' AND V_FLAG_SX  > 0 THEN V_ENTITY := 'SX';
 ELSE V_ENTITY := P_AZIENDA;
 END IF
 ;
@@ -438,11 +587,17 @@ OID, COD_SCENARIO, COD_PERIODO, SHOP_CODE, COD_AZIENDA, COD_DEST1, COD_AZI_CTP, 
  , SRC_SYSTEM, SRC_DETAIL, SHOP_NAME, AGENCY_CODE, AGENCY_NAME, IS_MINILED_CODE, PROVENIENZA
  , USERUPD, DATEUPD, EN_VERSION
  , SALE_COGS
- , DISCOUNT_1, MAP_DIS1, DISCOUNT_30, DISCOUNT_34, MAP_DIS30, MAP_DIS34, NOTE, D_BU_TRAN, CUSTOMER_MODEL, ORDER_TYPE_CODE, ZCALASSET, CALC_RULE, STATUTORY_ACCT_CODE, MAP_ZUM, CN_CLASS_MARK_CODE, CN_CLASS_MARK_NAME, SALE_CERT_TYPE, CN_SALE_COGS, CN_ORG_REV, CN_MAP_ZUM, D_ADJ_TYPE, CHANGE_COEFFICIENT, GFCFY_AMOUNT, GFCFL_AMOUNT, D_OPER_TYPE, BCY_REV, BCY_COGE, BCY_COGS, MATERIAL_GROUP_NAME, ORG_GP, AVG_UNIT_COST, BAC_AZIENDA, BAC_SRC_AZIENDA, MAKTX_S810, BUS_SCE_CAT_CODE, BUS_SCE_CAT_NAME, IS_SMALL_B, IS_SALE, D_BUS_SCE_S, D_MINILED, INVOICE_CODE, ADJ_LEV_2, STD_QTY, ZA_SALE_COGS, AD_SALE_COGS, MA_SALE_COGS, CALC_RULE_1, SH_BF_SALE_COGS
+ , DISCOUNT_1, MAP_DIS1, DISCOUNT_30, DISCOUNT_34, MAP_DIS30, MAP_DIS34, NOTE, D_BU_TRAN, CUSTOMER_MODEL, ORDER_TYPE_CODE
+ , ZCALASSET, CALC_RULE, STATUTORY_ACCT_CODE, MAP_ZUM, CN_CLASS_MARK_CODE, CN_CLASS_MARK_NAME, SALE_CERT_TYPE, CN_SALE_COGS
+ , CN_ORG_REV, CN_MAP_ZUM, D_ADJ_TYPE, CHANGE_COEFFICIENT, GFCFY_AMOUNT, GFCFL_AMOUNT, D_OPER_TYPE, BCY_REV, BCY_COGE
+ , BCY_COGS, MATERIAL_GROUP_NAME, ORG_GP, AVG_UNIT_COST, BAC_AZIENDA, BAC_SRC_AZIENDA, MAKTX_S810, BUS_SCE_CAT_CODE
+ , BUS_SCE_CAT_NAME, IS_SMALL_B, IS_SALE, D_BUS_SCE_S, D_MINILED, INVOICE_CODE, ADJ_LEV_2, STD_QTY, ZA_SALE_COGS
+ , AD_SALE_COGS,MA_SALE_COGS + NM_MA_SALE_COGS AS MA_SALE_COGS/*alter by 20261120 songyaohui.ex m21的MA_SALE_COGS取值改为m01的MA_SALE_COGS+NM_MA_SALE_COGS*/
+ , CALC_RULE_1, SH_BF_SALE_COGS
  , SHIPPING_ORDER
  --20260920FJF_ADD 二期新增字段
  ,nvl(D_EFF_CLASS,'ZZZZ') as D_EFF_CLASS,nvl(D_BU_SHOP,'ZZZZ') as D_BU_SHOP,nvl(D_EC_STORE,'ZZZZ') as D_EC_STORE,nvl(D_UNICUSTGRP,'ZZZZ') as D_UNICUSTGRP
-  FROM TGK_FIMA_HISENSE.AW_MR9_REVM01_000001 T
+  FROM AW_MR9_REVM01_000001 T
   WHERE --SUBSTR(T.COD_SCENARIO,1,4) || T.COD_PERIODO IN (v_per0, v_per1, v_per2)
     1=1
     AND (
@@ -469,7 +624,7 @@ OID, COD_SCENARIO, COD_PERIODO, SHOP_CODE, COD_AZIENDA, COD_DEST1, COD_AZI_CTP, 
     INSERT INTO ZTAB_CPM_LOG(CPM, STEP, EXECTIME, CREATEBY, COD_SCENARIO, COD_PERIODO, REMARK,COD_AZIENDA)
     VALUES('CPM_SP_M2M_REV_M', '0.1 START', SYSDATE, SESSION_USER, P_SCENARIO, P_PERIODO, '单体临时表数据插入完成',P_AZIENDA);
     COMMIT;
-
+--EDIT BY LC 20261205 成本分摊剔除放在更新前
     /*20260810-2 shiqingfeng.ex 需排除科目为S6401开头，SALE_COGS=0且SH_BF_SALE_COGS不为0 ---该部分为成本分摊前金额*/
     DELETE FROM AW_MR9_REVM01_000001_CON_TEMP T
       WHERE 1=1
@@ -497,7 +652,6 @@ OID, COD_SCENARIO, COD_PERIODO, SHOP_CODE, COD_AZIENDA, COD_DEST1, COD_AZI_CTP, 
     VALUES('CPM_SP_M2M_REV_M', '0.2 START', SYSDATE, SESSION_USER, P_SCENARIO, P_PERIODO, '剔除成本分摊前',P_AZIENDA);
     COMMIT;
 
-
 --EDIT BY LC 20260905 8月不上线
     /*20260810-3 shiqingfeng.ex 20260810 SXX补充逻辑【中国区专题】：
                   如果公司范围是中国区公司【公司节点为200】
@@ -507,7 +661,11 @@ OID, COD_SCENARIO, COD_PERIODO, SHOP_CODE, COD_AZIENDA, COD_DEST1, COD_AZI_CTP, 
     */
   --20260915fjf_add 中国区专题原来做的删除，不要做删除 改成更新为0
   --20260929lc 中国区事业部成本不上线
-  /*UPDATE AW_MR9_REVM01_000001_CON_TEMP T
+  --20261130 中国区事业部成本11月上线
+  --20261201 SHIQINGFENG.EX 修改更新条件
+    --EDIT BY LC 20261206 中国区逻辑取消
+    /*
+   UPDATE AW_MR9_REVM01_000001_CON_TEMP T
   SET SALE_COGS = 0
   WHERE 1=1
   AND COD_AZIENDA IN (SELECT ELEM
@@ -515,17 +673,15 @@ OID, COD_SCENARIO, COD_PERIODO, SHOP_CODE, COD_AZIENDA, COD_DEST1, COD_AZI_CTP, 
                              WHERE SESSION_ID = V_SESSION_ID
                                AND EXISTS (SELECT 1 FROM SESSION_V_REF_AZIENDA S WHERE SESSION_ID = V_SESSION_ID AND S.HIE = '10' AND S.NODE = '200' AND A.ELEM = S.ELEM)
                         )
-  AND NOT EXISTS (SELECT D_OPER_TYPE
+  AND NVL(T.D_OPER_TYPE,'ZZZZ') NOT IN ('OPTY039','OPTY040')
+  AND NOT EXISTS (SELECT 1
                     FROM TGK_FIMA_HISENSE.AW_RUL_CNMECL_000001 OPER_MAP
                    WHERE VALID_FR <= SUBSTR(P_SCENARIO,1,4)||P_PERIODO
                      AND NVL(VALID_TO,'999999') >= SUBSTR(P_SCENARIO,1,4)||P_PERIODO
                      AND OPER_MAP.D_OPER_TYPE = T.D_OPER_TYPE
-           UNION ALL
-           SELECT 'OPTY039' FROM DUAL
-           UNION ALL
-           SELECT 'OPTY040' FROM DUAL
                   )
-  ;*/
+  ;
+  */
     /* DELETE FROM AW_MR9_REVM01_000001_CON_TEMP T
       WHERE 1=1
         AND (
@@ -559,7 +715,6 @@ OID, COD_SCENARIO, COD_PERIODO, SHOP_CODE, COD_AZIENDA, COD_DEST1, COD_AZI_CTP, 
     VALUES('CPM_SP_M2M_REV_M', '0.3 START', SYSDATE, SESSION_USER, P_SCENARIO, P_PERIODO, '中国区-其他业务收入范围配置表范围内的才取成本',P_AZIENDA);
     COMMIT;
 
-
     --插入分公司政策数据到临时表
   INSERT INTO TMP_TABLE_POLICY(SESSION_ID,COD_AZIENDA, COD_DEST2, D_ONOFFLINE, D_CHANNEL, CUST_CODE, MATERIAL_CODE, COD_AZIENDA_NEW, POLICY_AMT, STEP_ID, GROUP_ID)
     --非空调
@@ -585,6 +740,8 @@ OID, COD_SCENARIO, COD_PERIODO, SHOP_CODE, COD_AZIENDA, COD_DEST1, COD_AZI_CTP, 
      AND INSTR(V_HITACHI_AZIENDA,COD_AZIENDA) = 0
      --AND NOT (COD_AZIENDA LIKE '62%' OR COD_AZIENDA LIKE '68%')
      AND (MATERIAL_CODE IS NULL OR MATERIAL_CODE = 'ZZZZ')
+     -- 20261223_FJF_ADD 分摊数据过滤：调整类型PLC_ALLOT.0002不参与政策分摊，直接排除不取
+     AND (D_ADJ_TYPE IS NULL OR D_ADJ_TYPE NOT IN (SELECT ED_COD FROM TGK_FIMA_HISENSE.ED_D_ADJ_TYPE_ATTR_DIM_DEF WHERE DIM_CODE = 'PLC_ALLOT.0002' AND ED_COD IS NOT NULL))
      /*20260226 新增排除锁定公司*/
      /*AND COD_AZIENDA NOT IN (SELECT COD_AZIENDA
                                FROM AW_RUL_DWMCRS_000001 T
@@ -629,6 +786,8 @@ OID, COD_SCENARIO, COD_PERIODO, SHOP_CODE, COD_AZIENDA, COD_DEST1, COD_AZI_CTP, 
      AND INSTR(V_HITACHI_AZIENDA,COD_AZIENDA) = 0
      --AND (COD_AZIENDA LIKE '62%' OR COD_AZIENDA LIKE '68%')
      AND (MATERIAL_CODE IS NULL OR MATERIAL_CODE = 'ZZZZ')
+     -- 20261223_FJF_ADD 分摊数据过滤：调整类型PLC_ALLOT.0002不参与政策分摊，直接排除不取
+     AND (D_ADJ_TYPE IS NULL OR D_ADJ_TYPE NOT IN (SELECT ED_COD FROM TGK_FIMA_HISENSE.ED_D_ADJ_TYPE_ATTR_DIM_DEF WHERE DIM_CODE = 'PLC_ALLOT.0002' AND ED_COD IS NOT NULL))
           /*20260226 新增排除锁定公司*/
      /*AND COD_AZIENDA NOT IN (SELECT COD_AZIENDA
                                FROM AW_RUL_DWMCRS_000001 T
@@ -660,10 +819,24 @@ OID, COD_SCENARIO, COD_PERIODO, SHOP_CODE, COD_AZIENDA, COD_DEST1, COD_AZI_CTP, 
     WHERE COD_AZIENDA LIKE '62%' OR COD_AZIENDA LIKE '68%'
     ;
 
+    /* ===== 视像桶（视像 TVS 拆分 改）=====
+       只把 TVS 四家从 SX 桶里拆出去，判定方式仍保留 LIKE '2%' OR LIKE '163%'。
+       这里不改成 CXC010：本桶只用于判断对方公司是否同事业部，
+       必须和下面 18 处归类 CASE 的 WHEN 条件一一对应，改成 CXC010 会让两边口径不一致。 */
     INSERT INTO TMP_TABLE_ENT(SESSION_ID,COD_CTP, COD_BU)
     SELECT V_SESSION_ID,COD_AZIENDA COD_CTP, 'SX' COD_BU
     FROM TGK_FIMA_HISENSE.AZIENDA
-    WHERE COD_AZIENDA LIKE '2%' OR COD_AZIENDA LIKE '163%'
+    WHERE (COD_AZIENDA LIKE '2%' OR COD_AZIENDA LIKE '163%')
+      AND COD_AZIENDA NOT IN ('2907','2908','2909','2910')
+    ;
+
+    /* ===== TVS 桶（视像 TVS 拆分 新增）=====
+       口径变化：TVS 四家内部互相交易仍按同事业部剔除；视像与 TVS 之间不再互相剔除，
+       也就是视像卖给 TVS 的收入从此进政策分摊分母。这是拆分的直接后果。 */
+    INSERT INTO TMP_TABLE_ENT(SESSION_ID,COD_CTP, COD_BU)
+    SELECT V_SESSION_ID,COD_AZIENDA COD_CTP, 'TVS' COD_BU
+    FROM TGK_FIMA_HISENSE.AZIENDA
+    WHERE COD_AZIENDA IN ('2907','2908','2909','2910')
     ;
     INSERT INTO ZTAB_CPM_LOG(CPM, STEP, EXECTIME, CREATEBY, COD_SCENARIO, COD_PERIODO, REMARK,COD_AZIENDA)
     VALUES('CPM_SP_M2M_REV_M', '插入公司对应的事业部关系进入临时表', SYSDATE, SESSION_USER, P_SCENARIO, P_PERIODO, '',P_AZIENDA);
@@ -683,6 +856,7 @@ OID, COD_SCENARIO, COD_PERIODO, SHOP_CODE, COD_AZIENDA, COD_DEST1, COD_AZI_CTP, 
                             LEFT JOIN TMP_TABLE_ENT E
                                    ON (CASE WHEN COD_AZIENDA LIKE '63%' OR COD_AZIENDA LIKE '67%' THEN 'BX'
                                             WHEN COD_AZIENDA LIKE '62%' OR COD_AZIENDA LIKE '68%' THEN 'KT'
+                                            WHEN COD_AZIENDA IN ('2907','2908','2909','2910') THEN 'TVS'
                                             WHEN COD_AZIENDA LIKE '2%' OR COD_AZIENDA LIKE '163%' THEN 'SX'
                                             ELSE 'OTH'
                                         END) = E.COD_BU
@@ -726,7 +900,10 @@ OID, COD_SCENARIO, COD_PERIODO, SHOP_CODE, COD_AZIENDA, COD_DEST1, COD_AZI_CTP, 
                                                        )*/
                                AND NVL(SRC_DETAIL,'|') <> 'REVM01'
                                -- ALTER BY LICHENG.EX 20261023 10:00 REV005_STEP_1.2 业务分类OPTY060/OPTY061/OPTY039不作为政策分摊因子
-                               AND NVL(D_OPER_TYPE,'ZZZZ') NOT IN ('OPTY060','OPTY061','OPTY039')
+                               -- ALTER BY LIYIFAN1.EX 20261119 18:00 REV005_STEP_1.2 业务分类OPTY025不作为政策分摊因子
+                               AND NVL(D_OPER_TYPE,'ZZZZ') NOT IN ('OPTY060','OPTY061','OPTY039','OPTY025')
+                               -- 20261223_FJF_ADD 分摊因子过滤：调整类型PLC_ALLOT.0002不作为分摊因子
+                               AND (D_ADJ_TYPE IS NULL OR D_ADJ_TYPE NOT IN (SELECT ED_COD FROM TGK_FIMA_HISENSE.ED_D_ADJ_TYPE_ATTR_DIM_DEF WHERE DIM_CODE = 'PLC_ALLOT.0002' AND ED_COD IS NOT NULL))
                           GROUP BY COD_AZIENDA, LTRIM(COD_DEST2,'0') , D_ONOFFLINE, CUST_CODE
                             HAVING ROUND(SUM(MAP_REV1),2) <> 0
 
@@ -739,6 +916,7 @@ OID, COD_SCENARIO, COD_PERIODO, SHOP_CODE, COD_AZIENDA, COD_DEST1, COD_AZI_CTP, 
                          LEFT JOIN TMP_TABLE_ENT E
                                 ON (CASE WHEN COD_AZIENDA LIKE '63%' OR COD_AZIENDA LIKE '67%' THEN 'BX'
                                          WHEN COD_AZIENDA LIKE '62%' OR COD_AZIENDA LIKE '68%' THEN 'KT'
+                                         WHEN COD_AZIENDA IN ('2907','2908','2909','2910') THEN 'TVS'
                                          WHEN COD_AZIENDA LIKE '2%' OR COD_AZIENDA LIKE '163%' THEN 'SX'
                                          ELSE 'OTH'
                                      END) = E.COD_BU
@@ -779,7 +957,10 @@ OID, COD_SCENARIO, COD_PERIODO, SHOP_CODE, COD_AZIENDA, COD_DEST1, COD_AZI_CTP, 
                                                        )*/
                                 AND NVL(SRC_DETAIL,'|') <> 'REVM01'
                                 -- ALTER BY LICHENG.EX 20261023 10:00 REV005_STEP_1.2 业务分类OPTY060/OPTY061/OPTY039不作为政策分摊因子
-                                AND NVL(D_OPER_TYPE,'ZZZZ') NOT IN ('OPTY060','OPTY061','OPTY039')
+                                -- ALTER BY LIYIFAN1.EX 20261119 18:00 REV005_STEP_1.2 业务分类OPTY025不作为政策分摊因子
+                                AND NVL(D_OPER_TYPE,'ZZZZ') NOT IN ('OPTY060','OPTY061','OPTY039','OPTY025')
+                                -- 20261223_FJF_ADD 分摊因子过滤：调整类型PLC_ALLOT.0002不作为分摊因子
+                                AND (D_ADJ_TYPE IS NULL OR D_ADJ_TYPE NOT IN (SELECT ED_COD FROM TGK_FIMA_HISENSE.ED_D_ADJ_TYPE_ATTR_DIM_DEF WHERE DIM_CODE = 'PLC_ALLOT.0002' AND ED_COD IS NOT NULL))
                            GROUP BY COD_AZIENDA, LTRIM(D_SALE_DEPT,'0') , D_ONOFFLINE, CUST_CODE
                              HAVING ROUND(SUM(MAP_REV1),2) <> 0
                            ) A1
@@ -813,6 +994,7 @@ OID, COD_SCENARIO, COD_PERIODO, SHOP_CODE, COD_AZIENDA, COD_DEST1, COD_AZI_CTP, 
                                         LEFT JOIN TMP_TABLE_ENT E
                                                ON (CASE WHEN COD_AZIENDA LIKE '63%' OR COD_AZIENDA LIKE '67%' THEN 'BX'
                                                         WHEN COD_AZIENDA LIKE '62%' OR COD_AZIENDA LIKE '68%' THEN 'KT'
+                                                        WHEN COD_AZIENDA IN ('2907','2908','2909','2910') THEN 'TVS'
                                                         WHEN COD_AZIENDA LIKE '2%' OR COD_AZIENDA LIKE '163%' THEN 'SX'
                                                         ELSE 'OTH'
                                                     END) = E.COD_BU
@@ -862,7 +1044,10 @@ OID, COD_SCENARIO, COD_PERIODO, SHOP_CODE, COD_AZIENDA, COD_DEST1, COD_AZI_CTP, 
                                                                         )*/
                                               AND NVL(SRC_DETAIL,'|') <> 'REVM01'
                                               -- ALTER BY LICHENG.EX 20261023 10:00 REV005_STEP_1.2 业务分类OPTY060/OPTY061/OPTY039不作为政策分摊因子
-                                              AND NVL(D_OPER_TYPE,'ZZZZ') NOT IN ('OPTY060','OPTY061','OPTY039')
+                                              -- ALTER BY LIYIFAN1.EX 20261119 18:00 REV005_STEP_1.2 业务分类OPTY025不作为政策分摊因子
+                                              AND NVL(D_OPER_TYPE,'ZZZZ') NOT IN ('OPTY060','OPTY061','OPTY039','OPTY025')
+                                              -- 20261223_FJF_ADD 分摊因子过滤：调整类型PLC_ALLOT.0002不作为分摊因子
+                                              AND (D_ADJ_TYPE IS NULL OR D_ADJ_TYPE NOT IN (SELECT ED_COD FROM TGK_FIMA_HISENSE.ED_D_ADJ_TYPE_ATTR_DIM_DEF WHERE DIM_CODE = 'PLC_ALLOT.0002' AND ED_COD IS NOT NULL))
                                          GROUP BY COD_AZIENDA, COD_DEST2, D_ONOFFLINE, CUST_CODE, MATERIAL_CODE
 
                                           UNION ALL
@@ -872,6 +1057,7 @@ OID, COD_SCENARIO, COD_PERIODO, SHOP_CODE, COD_AZIENDA, COD_DEST1, COD_AZI_CTP, 
                                        LEFT JOIN TMP_TABLE_ENT E
                                               ON (CASE WHEN COD_AZIENDA LIKE '63%' OR COD_AZIENDA LIKE '67%' THEN 'BX'
                                                        WHEN COD_AZIENDA LIKE '62%' OR COD_AZIENDA LIKE '68%' THEN 'KT'
+                                                       WHEN COD_AZIENDA IN ('2907','2908','2909','2910') THEN 'TVS'
                                                        WHEN COD_AZIENDA LIKE '2%' OR COD_AZIENDA LIKE '163%' THEN 'SX'
                                                        ELSE 'OTH'
                                                    END) = E.COD_BU
@@ -920,7 +1106,10 @@ OID, COD_SCENARIO, COD_PERIODO, SHOP_CODE, COD_AZIENDA, COD_DEST1, COD_AZI_CTP, 
                                                                       )*/
                                               AND NVL(SRC_DETAIL,'|') <> 'REVM01'
                                               -- ALTER BY LICHENG.EX 20261023 10:00 REV005_STEP_1.2 业务分类OPTY060/OPTY061/OPTY039不作为政策分摊因子
-                                              AND NVL(D_OPER_TYPE,'ZZZZ') NOT IN ('OPTY060','OPTY061','OPTY039')
+                                              -- ALTER BY LIYIFAN1.EX 20261119 18:00 REV005_STEP_1.2 业务分类OPTY025不作为政策分摊因子
+                                              AND NVL(D_OPER_TYPE,'ZZZZ') NOT IN ('OPTY060','OPTY061','OPTY039','OPTY025')
+                                              -- 20261223_FJF_ADD 分摊因子过滤：调整类型PLC_ALLOT.0002不作为分摊因子
+                                              AND (D_ADJ_TYPE IS NULL OR D_ADJ_TYPE NOT IN (SELECT ED_COD FROM TGK_FIMA_HISENSE.ED_D_ADJ_TYPE_ATTR_DIM_DEF WHERE DIM_CODE = 'PLC_ALLOT.0002' AND ED_COD IS NOT NULL))
                                          GROUP BY COD_AZIENDA, D_SALE_DEPT, D_ONOFFLINE, CUST_CODE, MATERIAL_CODE
                                         ) T
                                    WHERE T.REV <> 0
@@ -956,6 +1145,7 @@ OID, COD_SCENARIO, COD_PERIODO, SHOP_CODE, COD_AZIENDA, COD_DEST1, COD_AZI_CTP, 
                          LEFT JOIN TMP_TABLE_ENT E
                                ON (CASE WHEN COD_AZIENDA LIKE '63%' OR COD_AZIENDA LIKE '67%' THEN 'BX'
                                         WHEN COD_AZIENDA LIKE '62%' OR COD_AZIENDA LIKE '68%' THEN 'KT'
+                                        WHEN COD_AZIENDA IN ('2907','2908','2909','2910') THEN 'TVS'
                                         WHEN COD_AZIENDA LIKE '2%' OR COD_AZIENDA LIKE '163%' THEN 'SX'
                                         ELSE 'OTH'
                                      END) = E.COD_BU
@@ -1013,6 +1203,7 @@ OID, COD_SCENARIO, COD_PERIODO, SHOP_CODE, COD_AZIENDA, COD_DEST1, COD_AZI_CTP, 
                        LEFT JOIN TMP_TABLE_ENT E
                               ON (CASE WHEN COD_AZIENDA LIKE '63%' OR COD_AZIENDA LIKE '67%' THEN 'BX'
                                        WHEN COD_AZIENDA LIKE '62%' OR COD_AZIENDA LIKE '68%' THEN 'KT'
+                                       WHEN COD_AZIENDA IN ('2907','2908','2909','2910') THEN 'TVS'
                                        WHEN COD_AZIENDA LIKE '2%' OR COD_AZIENDA LIKE '163%' THEN 'SX'
                                        ELSE 'OTH'
                                    END) = E.COD_BU
@@ -1100,6 +1291,7 @@ OID, COD_SCENARIO, COD_PERIODO, SHOP_CODE, COD_AZIENDA, COD_DEST1, COD_AZI_CTP, 
                      LEFT JOIN TMP_TABLE_ENT E
                             ON (CASE WHEN COD_AZIENDA LIKE '63%' OR COD_AZIENDA LIKE '67%' THEN 'BX'
                                      WHEN COD_AZIENDA LIKE '62%' OR COD_AZIENDA LIKE '68%' THEN 'KT'
+                                     WHEN COD_AZIENDA IN ('2907','2908','2909','2910') THEN 'TVS'
                                      WHEN COD_AZIENDA LIKE '2%' OR COD_AZIENDA LIKE '163%' THEN 'SX'
                                     ELSE 'OTH'
                                  END) = E.COD_BU
@@ -1144,7 +1336,10 @@ OID, COD_SCENARIO, COD_PERIODO, SHOP_CODE, COD_AZIENDA, COD_DEST1, COD_AZI_CTP, 
                                                    )*/
                            AND NVL(SRC_DETAIL,'|') <> 'REVM01'
                            -- ALTER BY LICHENG.EX 20261023 10:00 REV005_STEP_1.2 业务分类OPTY060/OPTY061/OPTY039不作为政策分摊因子
-                           AND NVL(D_OPER_TYPE,'ZZZZ') NOT IN ('OPTY060','OPTY061','OPTY039')
+                                -- ALTER BY LIYIFAN1.EX 20261119 18:00 REV005_STEP_1.2 业务分类OPTY025不作为政策分摊因子
+                           AND NVL(D_OPER_TYPE,'ZZZZ') NOT IN ('OPTY060','OPTY061','OPTY039','OPTY025')
+                           -- 20261223_FJF_ADD 分摊因子过滤：调整类型PLC_ALLOT.0002不作为分摊因子
+                           AND (D_ADJ_TYPE IS NULL OR D_ADJ_TYPE NOT IN (SELECT ED_COD FROM TGK_FIMA_HISENSE.ED_D_ADJ_TYPE_ATTR_DIM_DEF WHERE DIM_CODE = 'PLC_ALLOT.0002' AND ED_COD IS NOT NULL))
                            -- ALTER BY LICHENG.EX 20261023 10:00 REV005_STEP_1.2 客户1001200/A012**不参与按公司三级分类(D_CHANNEL)的政策分摊
                            AND NVL(TRIM(CUST_CODE),'|') <> '1001200'
                            AND NVL(TRIM(CUST_CODE),'|') NOT LIKE 'A012%'
@@ -1166,6 +1361,7 @@ OID, COD_SCENARIO, COD_PERIODO, SHOP_CODE, COD_AZIENDA, COD_DEST1, COD_AZI_CTP, 
                      LEFT JOIN TMP_TABLE_ENT E
                           ON (CASE WHEN COD_AZIENDA LIKE '63%' OR COD_AZIENDA LIKE '67%' THEN 'BX'
                                    WHEN COD_AZIENDA LIKE '62%' OR COD_AZIENDA LIKE '68%' THEN 'KT'
+                                   WHEN COD_AZIENDA IN ('2907','2908','2909','2910') THEN 'TVS'
                                    WHEN COD_AZIENDA LIKE '2%' OR COD_AZIENDA LIKE '163%' THEN 'SX'
                                   ELSE 'OTH'
                                END) = E.COD_BU
@@ -1204,7 +1400,10 @@ OID, COD_SCENARIO, COD_PERIODO, SHOP_CODE, COD_AZIENDA, COD_DEST1, COD_AZI_CTP, 
                                                   )*/
                          AND NVL(SRC_DETAIL,'|') <> 'REVM01'
                          -- ALTER BY LICHENG.EX 20261023 10:00 REV005_STEP_1.2 业务分类OPTY060/OPTY061/OPTY039不作为政策分摊因子
-                         AND NVL(D_OPER_TYPE,'ZZZZ') NOT IN ('OPTY060','OPTY061','OPTY039')
+                         -- ALTER BY LIYIFAN1.EX 20261119 18:00 REV005_STEP_1.2 业务分类OPTY025不作为政策分摊因子
+                         AND NVL(D_OPER_TYPE,'ZZZZ') NOT IN ('OPTY060','OPTY061','OPTY039','OPTY025')
+                         -- 20261223_FJF_ADD 分摊因子过滤：调整类型PLC_ALLOT.0002不作为分摊因子
+                         AND (D_ADJ_TYPE IS NULL OR D_ADJ_TYPE NOT IN (SELECT ED_COD FROM TGK_FIMA_HISENSE.ED_D_ADJ_TYPE_ATTR_DIM_DEF WHERE DIM_CODE = 'PLC_ALLOT.0002' AND ED_COD IS NOT NULL))
                          -- ALTER BY LICHENG.EX 20261023 10:00 REV005_STEP_1.2 客户1001200/A012**不参与按公司三级分类(D_CHANNEL)的政策分摊
                          AND NVL(TRIM(CUST_CODE),'|') <> '1001200'
                          AND NVL(TRIM(CUST_CODE),'|') NOT LIKE 'A012%'
@@ -1250,6 +1449,7 @@ OID, COD_SCENARIO, COD_PERIODO, SHOP_CODE, COD_AZIENDA, COD_DEST1, COD_AZI_CTP, 
                    LEFT JOIN TMP_TABLE_ENT E
                           ON (CASE WHEN COD_AZIENDA LIKE '63%' OR COD_AZIENDA LIKE '67%' THEN 'BX'
                                    WHEN COD_AZIENDA LIKE '62%' OR COD_AZIENDA LIKE '68%' THEN 'KT'
+                                   WHEN COD_AZIENDA IN ('2907','2908','2909','2910') THEN 'TVS'
                                    WHEN COD_AZIENDA LIKE '2%' OR COD_AZIENDA LIKE '163%' THEN 'SX'
                                    ELSE 'OTH'
                                END) = E.COD_BU
@@ -1277,7 +1477,10 @@ OID, COD_SCENARIO, COD_PERIODO, SHOP_CODE, COD_AZIENDA, COD_DEST1, COD_AZI_CTP, 
                           AND COD_DEST3 LIKE '2%'
                           AND NVL(SRC_DETAIL,'|') <> 'REVM01'
                           -- ALTER BY LICHENG.EX 20261023 10:00 REV005_STEP_1.2 业务分类OPTY060/OPTY061/OPTY039不作为政策分摊因子
-                          AND NVL(D_OPER_TYPE,'ZZZZ') NOT IN ('OPTY060','OPTY061','OPTY039')
+                                -- ALTER BY LIYIFAN1.EX 20261119 18:00 REV005_STEP_1.2 业务分类OPTY025不作为政策分摊因子
+                          AND NVL(D_OPER_TYPE,'ZZZZ') NOT IN ('OPTY060','OPTY061','OPTY039','OPTY025')
+                          -- 20261223_FJF_ADD 分摊因子过滤：调整类型PLC_ALLOT.0002不作为分摊因子
+                          AND (D_ADJ_TYPE IS NULL OR D_ADJ_TYPE NOT IN (SELECT ED_COD FROM TGK_FIMA_HISENSE.ED_D_ADJ_TYPE_ATTR_DIM_DEF WHERE DIM_CODE = 'PLC_ALLOT.0002' AND ED_COD IS NOT NULL))
                      GROUP BY CASE WHEN COD_AZIENDA LIKE '67%' THEN '6700'
                                    WHEN COD_AZIENDA LIKE '68%' THEN '6800'
                                    WHEN COD_AZIENDA LIKE '26%' OR COD_AZIENDA LIKE '23%' THEN '2600'
@@ -1298,6 +1501,7 @@ OID, COD_SCENARIO, COD_PERIODO, SHOP_CODE, COD_AZIENDA, COD_DEST1, COD_AZI_CTP, 
                    LEFT JOIN TMP_TABLE_ENT E
                           ON (CASE WHEN COD_AZIENDA LIKE '63%' OR COD_AZIENDA LIKE '67%' THEN 'BX'
                                    WHEN COD_AZIENDA LIKE '62%' OR COD_AZIENDA LIKE '68%' THEN 'KT'
+                                   WHEN COD_AZIENDA IN ('2907','2908','2909','2910') THEN 'TVS'
                                    WHEN COD_AZIENDA LIKE '2%' OR COD_AZIENDA LIKE '163%' THEN 'SX'
                                    ELSE 'OTH'
                               END) = E.COD_BU
@@ -1325,7 +1529,10 @@ OID, COD_SCENARIO, COD_PERIODO, SHOP_CODE, COD_AZIENDA, COD_DEST1, COD_AZI_CTP, 
                          AND COD_DEST3 LIKE '2%'
                          AND NVL(SRC_DETAIL,'|') <> 'REVM01'
                          -- ALTER BY LICHENG.EX 20261023 10:00 REV005_STEP_1.2 业务分类OPTY060/OPTY061/OPTY039不作为政策分摊因子
-                         AND NVL(D_OPER_TYPE,'ZZZZ') NOT IN ('OPTY060','OPTY061','OPTY039')
+                                -- ALTER BY LIYIFAN1.EX 20261119 18:00 REV005_STEP_1.2 业务分类OPTY025不作为政策分摊因子
+                         AND NVL(D_OPER_TYPE,'ZZZZ') NOT IN ('OPTY060','OPTY061','OPTY039','OPTY025')
+                         -- 20261223_FJF_ADD 分摊因子过滤：调整类型PLC_ALLOT.0002不作为分摊因子
+                         AND (D_ADJ_TYPE IS NULL OR D_ADJ_TYPE NOT IN (SELECT ED_COD FROM TGK_FIMA_HISENSE.ED_D_ADJ_TYPE_ATTR_DIM_DEF WHERE DIM_CODE = 'PLC_ALLOT.0002' AND ED_COD IS NOT NULL))
                         GROUP BY CASE
                                     WHEN COD_AZIENDA LIKE '67%' THEN '6700'
                                     WHEN COD_AZIENDA LIKE '68%' THEN '6800'
@@ -1366,6 +1573,7 @@ OID, COD_SCENARIO, COD_PERIODO, SHOP_CODE, COD_AZIENDA, COD_DEST1, COD_AZI_CTP, 
         LEFT JOIN TMP_TABLE_ENT E
                ON (CASE WHEN COD_AZIENDA LIKE '63%' OR COD_AZIENDA LIKE '67%' THEN 'BX'
                         WHEN COD_AZIENDA LIKE '62%' OR COD_AZIENDA LIKE '68%' THEN 'KT'
+                        WHEN COD_AZIENDA IN ('2907','2908','2909','2910') THEN 'TVS'
                         WHEN COD_AZIENDA LIKE '2%' OR COD_AZIENDA LIKE '163%' THEN 'SX'
                         ELSE 'OTH'
                     END) = E.COD_BU
@@ -1413,6 +1621,7 @@ OID, COD_SCENARIO, COD_PERIODO, SHOP_CODE, COD_AZIENDA, COD_DEST1, COD_AZI_CTP, 
        LEFT JOIN TMP_TABLE_ENT E
               ON (CASE WHEN COD_AZIENDA LIKE '63%' OR COD_AZIENDA LIKE '67%' THEN 'BX'
                        WHEN COD_AZIENDA LIKE '62%' OR COD_AZIENDA LIKE '68%' THEN 'KT'
+                       WHEN COD_AZIENDA IN ('2907','2908','2909','2910') THEN 'TVS'
                        WHEN COD_AZIENDA LIKE '2%' OR COD_AZIENDA LIKE '163%' THEN 'SX'
                        ELSE 'OTH'
                    END) = E.COD_BU
@@ -1480,6 +1689,7 @@ OID, COD_SCENARIO, COD_PERIODO, SHOP_CODE, COD_AZIENDA, COD_DEST1, COD_AZI_CTP, 
                        LEFT JOIN TMP_TABLE_ENT E
                               ON (CASE WHEN COD_AZIENDA LIKE '63%' OR COD_AZIENDA LIKE '67%' THEN 'BX'
                                        WHEN COD_AZIENDA LIKE '62%' OR COD_AZIENDA LIKE '68%' THEN 'KT'
+                                       WHEN COD_AZIENDA IN ('2907','2908','2909','2910') THEN 'TVS'
                                        WHEN COD_AZIENDA LIKE '2%' OR COD_AZIENDA LIKE '163%' THEN 'SX'
                                        ELSE 'OTH'
                                    END) = E.COD_BU
@@ -1508,7 +1718,10 @@ OID, COD_SCENARIO, COD_PERIODO, SHOP_CODE, COD_AZIENDA, COD_DEST1, COD_AZI_CTP, 
                               AND COD_DEST3 LIKE '2%'
                               AND NVL(SRC_DETAIL,'|') <> 'REVM01'
                               -- ALTER BY LICHENG.EX 20261023 10:00 REV005_STEP_1.2 业务分类OPTY060/OPTY061/OPTY039不作为政策分摊因子
-                              AND NVL(D_OPER_TYPE,'ZZZZ') NOT IN ('OPTY060','OPTY061','OPTY039')
+                                -- ALTER BY LIYIFAN1.EX 20261119 18:00 REV005_STEP_1.2 业务分类OPTY025不作为政策分摊因子
+                              AND NVL(D_OPER_TYPE,'ZZZZ') NOT IN ('OPTY060','OPTY061','OPTY039','OPTY025')
+                              -- 20261223_FJF_ADD 分摊因子过滤：调整类型PLC_ALLOT.0002不作为分摊因子
+                              AND (D_ADJ_TYPE IS NULL OR D_ADJ_TYPE NOT IN (SELECT ED_COD FROM TGK_FIMA_HISENSE.ED_D_ADJ_TYPE_ATTR_DIM_DEF WHERE DIM_CODE = 'PLC_ALLOT.0002' AND ED_COD IS NOT NULL))
                               -- ALTER BY LICHENG.EX 20261023 10:00 REV005_STEP_1.2 客户1001200/A012**不参与按公司三级分类(D_CHANNEL)的政策分摊
                               AND NVL(TRIM(CUST_CODE),'|') <> '1001200'
                               AND NVL(TRIM(CUST_CODE),'|') NOT LIKE 'A012%'
@@ -1531,6 +1744,7 @@ OID, COD_SCENARIO, COD_PERIODO, SHOP_CODE, COD_AZIENDA, COD_DEST1, COD_AZI_CTP, 
                       LEFT JOIN TMP_TABLE_ENT E
                              ON (CASE WHEN COD_AZIENDA LIKE '63%' OR COD_AZIENDA LIKE '67%' THEN 'BX'
                                       WHEN COD_AZIENDA LIKE '62%' OR COD_AZIENDA LIKE '68%' THEN 'KT'
+                                      WHEN COD_AZIENDA IN ('2907','2908','2909','2910') THEN 'TVS'
                                       WHEN COD_AZIENDA LIKE '2%' OR COD_AZIENDA LIKE '163%' THEN 'SX'
                                       ELSE 'OTH'
                                   END) = E.COD_BU
@@ -1559,7 +1773,10 @@ OID, COD_SCENARIO, COD_PERIODO, SHOP_CODE, COD_AZIENDA, COD_DEST1, COD_AZI_CTP, 
                             AND COD_DEST3 LIKE '2%'
                             AND NVL(SRC_DETAIL,'|') <> 'REVM01'
                             -- ALTER BY LICHENG.EX 20261023 10:00 REV005_STEP_1.2 业务分类OPTY060/OPTY061/OPTY039不作为政策分摊因子
-                            AND NVL(D_OPER_TYPE,'ZZZZ') NOT IN ('OPTY060','OPTY061','OPTY039')
+                                -- ALTER BY LIYIFAN1.EX 20261119 18:00 REV005_STEP_1.2 业务分类OPTY025不作为政策分摊因子
+                            AND NVL(D_OPER_TYPE,'ZZZZ') NOT IN ('OPTY060','OPTY061','OPTY039','OPTY025')
+                            -- 20261223_FJF_ADD 分摊因子过滤：调整类型PLC_ALLOT.0002不作为分摊因子
+                            AND (D_ADJ_TYPE IS NULL OR D_ADJ_TYPE NOT IN (SELECT ED_COD FROM TGK_FIMA_HISENSE.ED_D_ADJ_TYPE_ATTR_DIM_DEF WHERE DIM_CODE = 'PLC_ALLOT.0002' AND ED_COD IS NOT NULL))
                             -- ALTER BY LICHENG.EX 20261023 10:00 REV005_STEP_1.2 客户1001200/A012**不参与按公司三级分类(D_CHANNEL)的政策分摊
                             AND NVL(TRIM(CUST_CODE),'|') <> '1001200'
                             AND NVL(TRIM(CUST_CODE),'|') NOT LIKE 'A012%'
@@ -1604,6 +1821,7 @@ OID, COD_SCENARIO, COD_PERIODO, SHOP_CODE, COD_AZIENDA, COD_DEST1, COD_AZI_CTP, 
        LEFT JOIN TMP_TABLE_ENT E
               ON (CASE WHEN COD_AZIENDA LIKE '63%' OR COD_AZIENDA LIKE '67%' THEN 'BX'
                        WHEN COD_AZIENDA LIKE '62%' OR COD_AZIENDA LIKE '68%' THEN 'KT'
+                       WHEN COD_AZIENDA IN ('2907','2908','2909','2910') THEN 'TVS'
                        WHEN COD_AZIENDA LIKE '2%' OR COD_AZIENDA LIKE '163%' THEN 'SX'
                        ELSE 'OTH'
                    END) = E.COD_BU
@@ -1654,6 +1872,7 @@ OID, COD_SCENARIO, COD_PERIODO, SHOP_CODE, COD_AZIENDA, COD_DEST1, COD_AZI_CTP, 
        LEFT JOIN TMP_TABLE_ENT E
               ON (CASE WHEN COD_AZIENDA LIKE '63%' OR COD_AZIENDA LIKE '67%' THEN 'BX'
                        WHEN COD_AZIENDA LIKE '62%' OR COD_AZIENDA LIKE '68%' THEN 'KT'
+                       WHEN COD_AZIENDA IN ('2907','2908','2909','2910') THEN 'TVS'
                        WHEN COD_AZIENDA LIKE '2%' OR COD_AZIENDA LIKE '163%' THEN 'SX'
                        ELSE 'OTH'
                    END) = E.COD_BU
@@ -1966,7 +2185,10 @@ OID, COD_SCENARIO, COD_PERIODO, SHOP_CODE, COD_AZIENDA, COD_DEST1, COD_AZI_CTP, 
                     AND COD_DEST3 LIKE '2%'
                     AND NVL(SRC_DETAIL,'|') <> 'REVM01'
                     -- ALTER BY LICHENG.EX 20261023 10:00 REV005_STEP_1.2 业务分类OPTY060/OPTY061/OPTY039不作为政策分摊因子
-                    AND NVL(T.D_OPER_TYPE,'ZZZZ') NOT IN ('OPTY060','OPTY061','OPTY039')
+                                -- ALTER BY LIYIFAN1.EX 20261119 18:00 REV005_STEP_1.2 业务分类OPTY025不作为政策分摊因子
+                    AND NVL(T.D_OPER_TYPE,'ZZZZ') NOT IN ('OPTY060','OPTY061','OPTY039','OPTY025')
+                    -- 20261223_FJF_ADD 分摊因子过滤：调整类型PLC_ALLOT.0002不作为分摊因子
+                    AND (T.D_ADJ_TYPE IS NULL OR T.D_ADJ_TYPE NOT IN (SELECT ED_COD FROM TGK_FIMA_HISENSE.ED_D_ADJ_TYPE_ATTR_DIM_DEF WHERE DIM_CODE = 'PLC_ALLOT.0002' AND ED_COD IS NOT NULL))
                 ) M
              ON (A1.STEP_ID = 'A_STEP1'
                  AND M.COD_AZIENDA = A1.COD_AZIENDA
@@ -2000,6 +2222,7 @@ OID, COD_SCENARIO, COD_PERIODO, SHOP_CODE, COD_AZIENDA, COD_DEST1, COD_AZI_CTP, 
       LEFT JOIN TMP_TABLE_ENT A2
              ON (CASE WHEN M.COD_AZIENDA LIKE '63%' OR M.COD_AZIENDA LIKE '67%' THEN 'BX'
                       WHEN M.COD_AZIENDA LIKE '62%' OR M.COD_AZIENDA LIKE '68%' THEN 'KT'
+                      WHEN M.COD_AZIENDA IN ('2907','2908','2909','2910') THEN 'TVS'
                       WHEN M.COD_AZIENDA LIKE '2%' THEN 'SX'
                       ELSE 'OTH'
                   END) = A2.COD_BU
@@ -2121,7 +2344,10 @@ OID, COD_SCENARIO, COD_PERIODO, SHOP_CODE, COD_AZIENDA, COD_DEST1, COD_AZI_CTP, 
                                AND T.COD_DEST3 LIKE '2%'
                                AND NVL(T.SRC_DETAIL,'|') <> 'REVM01'
                                -- ALTER BY LICHENG.EX 20261023 10:00 REV005_STEP_1.2 业务分类OPTY060/OPTY061/OPTY039不作为政策分摊因子
-                               AND NVL(T.D_OPER_TYPE,'ZZZZ') NOT IN ('OPTY060','OPTY061','OPTY039')
+                                -- ALTER BY LIYIFAN1.EX 20261119 18:00 REV005_STEP_1.2 业务分类OPTY025不作为政策分摊因子
+                               AND NVL(T.D_OPER_TYPE,'ZZZZ') NOT IN ('OPTY060','OPTY061','OPTY039','OPTY025')
+                               -- 20261223_FJF_ADD 分摊因子过滤：调整类型PLC_ALLOT.0002不作为分摊因子
+                               AND (T.D_ADJ_TYPE IS NULL OR T.D_ADJ_TYPE NOT IN (SELECT ED_COD FROM TGK_FIMA_HISENSE.ED_D_ADJ_TYPE_ATTR_DIM_DEF WHERE DIM_CODE = 'PLC_ALLOT.0002' AND ED_COD IS NOT NULL))
                            ) M
                         ON M.COD_AZIENDA = A1.COD_AZIENDA
                        AND LTRIM(M.COD_DEST2,'0') = A1.COD_DEST2
@@ -2132,6 +2358,7 @@ OID, COD_SCENARIO, COD_PERIODO, SHOP_CODE, COD_AZIENDA, COD_DEST1, COD_AZI_CTP, 
                         ON (CASE
                               WHEN M.COD_AZIENDA LIKE '63%' OR M.COD_AZIENDA LIKE '67%' THEN 'BX'
                               WHEN M.COD_AZIENDA LIKE '62%' OR M.COD_AZIENDA LIKE '68%' THEN 'KT'
+                              WHEN M.COD_AZIENDA IN ('2907','2908','2909','2910') THEN 'TVS'
                               WHEN M.COD_AZIENDA LIKE '2%' THEN 'SX'
                               ELSE 'OTH'
                             END) = A2.COD_BU
@@ -2228,6 +2455,8 @@ OID, COD_SCENARIO, COD_PERIODO, SHOP_CODE, COD_AZIENDA, COD_DEST1, COD_AZI_CTP, 
     ,D_BUS_SCE_S,D_MINILED,MA_SALE_COGS, SHIPPING_ORDER
     --20260920FJF_ADD 二期新增字段
     ,D_EFF_CLASS,D_BU_SHOP,D_EC_STORE,D_UNICUSTGRP
+    -- 20261223_FJF_ADD 二期分公司新增字段
+    ,BAC_AZIENDA,BAC_SRC_AZIENDA,IS_SMALL_B,SHIP_QTY,ORDER_QTY,MAP_REV1,MAP_DIS1,MAP_DIS3,MAP_DIS4,MAP_DIS5,MAP_DIS6,MAP_DIS30,MAP_DIS34
 
     )
     SELECT
@@ -2251,6 +2480,8 @@ OID, COD_SCENARIO, COD_PERIODO, SHOP_CODE, COD_AZIENDA, COD_DEST1, COD_AZI_CTP, 
        ,M.D_MINILED,M.MA_SALE_COGS, SHIPPING_ORDER
     --20260920FJF_ADD 二期新增字段
     ,M.D_EFF_CLASS,M.D_BU_SHOP,M.D_EC_STORE,M.D_UNICUSTGRP
+    -- 20261223_FJF_ADD 二期分公司新增字段
+    ,M.BAC_AZIENDA,M.BAC_SRC_AZIENDA,M.IS_SMALL_B,M.SHIP_QTY,M.ORDER_QTY,M.MAP_REV1,M.MAP_DIS1,M.MAP_DIS3,M.MAP_DIS4,M.MAP_DIS5,M.MAP_DIS6,M.MAP_DIS30,M.MAP_DIS34
     FROM AW_MR9_REVM01_000001_CON_TEMP M
     JOIN (/*20260904 alter by shiqingfeng.ex 比例大于是10的数据进行去重*/
         SELECT distinct COD_AZIENDA,COD_DEST2,D_ONOFFLINE,D_CHANNEL,CUST_CODE
@@ -2287,6 +2518,8 @@ OID, COD_SCENARIO, COD_PERIODO, SHOP_CODE, COD_AZIENDA, COD_DEST1, COD_AZI_CTP, 
      --AND (INSTR(V_AZIENDA, M.COD_AZIENDA) > 0 OR P_AZIENDA = 'ALL')
      AND M.COD_CONTO IN ('S6001G5','S6001G5AD')
      AND (M.MATERIAL_CODE IS NULL OR M.MATERIAL_CODE = 'ZZZZ')
+     -- 20261223_FJF_ADD 分摊数据过滤：调整类型PLC_ALLOT.0002不参与政策分摊，直接排除不取
+     AND (M.D_ADJ_TYPE IS NULL OR M.D_ADJ_TYPE NOT IN (SELECT ED_COD FROM TGK_FIMA_HISENSE.ED_D_ADJ_TYPE_ATTR_DIM_DEF WHERE DIM_CODE = 'PLC_ALLOT.0002' AND ED_COD IS NOT NULL))
      /*20260226 新增排除锁定公司*/
      /*AND M.COD_AZIENDA NOT IN (SELECT COD_AZIENDA
                                 FROM AW_RUL_DWMCRS_000001 T
@@ -2329,6 +2562,8 @@ DELETE FROM TMP_TABLE_POLICY_ALLOC
         ,D_MINILED,MA_SALE_COGS, SHIPPING_ORDER
     --20260920FJF_ADD 二期新增字段
     ,D_EFF_CLASS,D_BU_SHOP,D_EC_STORE,D_UNICUSTGRP
+    -- 20261223_FJF_ADD 二期分公司新增字段
+    ,BAC_AZIENDA,BAC_SRC_AZIENDA,IS_SMALL_B,SHIP_QTY,ORDER_QTY,MAP_REV1,MAP_DIS1,MAP_DIS3,MAP_DIS4,MAP_DIS5,MAP_DIS6,MAP_DIS30,MAP_DIS34
 
     )
 
@@ -2357,6 +2592,8 @@ DELETE FROM TMP_TABLE_POLICY_ALLOC
        ,M.D_MINILED,M.MA_SALE_COGS, SHIPPING_ORDER
      --20260920FJF_ADD 二期新增字段
     ,M.D_EFF_CLASS,M.D_BU_SHOP,M.D_EC_STORE,M.D_UNICUSTGRP
+    -- 20261223_FJF_ADD 二期分公司新增字段
+    ,M.BAC_AZIENDA,M.BAC_SRC_AZIENDA,M.IS_SMALL_B,M.SHIP_QTY,M.ORDER_QTY,M.MAP_REV1,M.MAP_DIS1,M.MAP_DIS3,M.MAP_DIS4,M.MAP_DIS5,M.MAP_DIS6,M.MAP_DIS30,M.MAP_DIS34
     FROM AW_MR9_REVM01_000001_CON_TEMP M
   --LEFT JOIN， 要COPY所有记录
     LEFT JOIN (SELECT *
@@ -2415,6 +2652,8 @@ DELETE FROM TMP_TABLE_POLICY_ALLOC
         ,D_MINILED,MA_SALE_COGS, SHIPPING_ORDER
     --20260920FJF_ADD 二期新增字段
     ,D_EFF_CLASS,D_BU_SHOP,D_EC_STORE,D_UNICUSTGRP
+    -- 20261223_FJF_ADD 二期分公司新增字段
+    ,BAC_AZIENDA,BAC_SRC_AZIENDA,IS_SMALL_B,SHIP_QTY,ORDER_QTY,MAP_REV1,MAP_DIS1,MAP_DIS3,MAP_DIS4,MAP_DIS5,MAP_DIS6,MAP_DIS30,MAP_DIS34
     )
 
     SELECT
@@ -2438,6 +2677,8 @@ DELETE FROM TMP_TABLE_POLICY_ALLOC
        ,M.D_MINILED,M.MA_SALE_COGS, SHIPPING_ORDER
      --20260920FJF_ADD 二期新增字段
     ,M.D_EFF_CLASS,M.D_BU_SHOP,M.D_EC_STORE,M.D_UNICUSTGRP
+    -- 20261223_FJF_ADD 二期分公司新增字段
+    ,M.BAC_AZIENDA,M.BAC_SRC_AZIENDA,M.IS_SMALL_B,M.SHIP_QTY,M.ORDER_QTY,M.MAP_REV1,M.MAP_DIS1,M.MAP_DIS3,M.MAP_DIS4,M.MAP_DIS5,M.MAP_DIS6,M.MAP_DIS30,M.MAP_DIS34
     FROM AW_MR9_REVM01_000001_CON_TEMP M
   --注意这里要用inner join， 只COPY匹配记录
     JOIN (SELECT *
@@ -2498,6 +2739,8 @@ DELETE FROM TMP_TABLE_POLICY_ALLOC
        ,STD_QTY,MA_SALE_COGS, SHIPPING_ORDER
      --20260920FJF_ADD 二期新增字段
     ,D_EFF_CLASS,D_BU_SHOP,D_EC_STORE,D_UNICUSTGRP
+    -- 20261223_FJF_ADD 二期分公司新增字段
+    ,BAC_AZIENDA,BAC_SRC_AZIENDA,IS_SMALL_B,SHIP_QTY,ORDER_QTY,MAP_REV1,MAP_DIS1,MAP_DIS3,MAP_DIS4,MAP_DIS5,MAP_DIS6,MAP_DIS30,MAP_DIS34
 
     )
     SELECT
@@ -2522,6 +2765,8 @@ DELETE FROM TMP_TABLE_POLICY_ALLOC
        ,M.STD_QTY,M.MA_SALE_COGS, SHIPPING_ORDER
      --20260920FJF_ADD 二期新增字段
     ,M.D_EFF_CLASS,M.D_BU_SHOP,M.D_EC_STORE,M.D_UNICUSTGRP
+    -- 20261223_FJF_ADD 二期分公司新增字段
+    ,M.BAC_AZIENDA,M.BAC_SRC_AZIENDA,M.IS_SMALL_B,M.SHIP_QTY,M.ORDER_QTY,M.MAP_REV1,M.MAP_DIS1,M.MAP_DIS3,M.MAP_DIS4,M.MAP_DIS5,M.MAP_DIS6,M.MAP_DIS30,M.MAP_DIS34
     FROM AW_MR9_REVM01_000001_CON_TEMP M
     WHERE 1=1
       AND M.SRC_DETAIL IN ('POLICY_YT','ADJM01','REVM01')
@@ -2580,6 +2825,8 @@ DELETE FROM TMP_TABLE_POLICY_ALLOC
        ,STD_QTY,MA_SALE_COGS, SHIPPING_ORDER
      --20260920FJF_ADD 二期新增字段
     ,D_EFF_CLASS,D_BU_SHOP,D_EC_STORE,D_UNICUSTGRP
+    -- 20261223_FJF_ADD 二期分公司新增字段
+    ,BAC_AZIENDA,BAC_SRC_AZIENDA,IS_SMALL_B,SHIP_QTY,ORDER_QTY,MAP_REV1,MAP_DIS1,MAP_DIS3,MAP_DIS4,MAP_DIS5,MAP_DIS6,MAP_DIS30,MAP_DIS34
     )
 
   SELECT
@@ -2606,6 +2853,8 @@ DELETE FROM TMP_TABLE_POLICY_ALLOC
        ,M.STD_QTY,M.MA_SALE_COGS, SHIPPING_ORDER
      --20260920FJF_ADD 二期新增字段
     ,M.D_EFF_CLASS,M.D_BU_SHOP,M.D_EC_STORE,M.D_UNICUSTGRP
+    -- 20261223_FJF_ADD 二期分公司新增字段
+    ,M.BAC_AZIENDA,M.BAC_SRC_AZIENDA,M.IS_SMALL_B,M.SHIP_QTY,M.ORDER_QTY,M.MAP_REV1,M.MAP_DIS1,M.MAP_DIS3,M.MAP_DIS4,M.MAP_DIS5,M.MAP_DIS6,M.MAP_DIS30,M.MAP_DIS34
     FROM AW_MR9_REVM01_000001_CON_TEMP M
     WHERE 1=1
       AND (
@@ -3102,7 +3351,7 @@ COMMIT;
     COMMIT;
 
   ------------------------------------------------------------------------------
-  -- 20261021 LIYIFAN1.EX  REV005_STEP_2-3 研发费用品类间调整-事业部层 
+  -- 20261021 LIYIFAN1.EX  REV005_STEP_2-3 研发费用品类间调整-事业部层
   ------------------------------------------------------------------------------
 
 /* REV005 研发费用品类间调整-事业部层：把单体层（类别 GA00_BF / 调整类型 REV_01_229）的收入行转成成本口径落事业部层 */
@@ -3338,6 +3587,12 @@ WITH
 /* ===== CTE 区：所有重复子查询只查一次 ===== */
 
 -- CTE 1: L1级别的业务组列表（替代4处重复的 CASE WHEN V_ENTITY 子查询）
+/* 视像 TVS 拆分：此处有意不加 TVS 分支。
+   V_ENTITY='TVS' 时走 ELSE 返回空串，CTE_L1_AZI 取不到任何公司，
+   本 MERGE 的 USING 集为空，BEG_UNREAL_GP / END_UNREAL_GP / WTD_UNIT_COST 不会被更新，
+   事业部层整段对 TVS 不生效，即 TVS 只跑单体。
+   本语句是全程序唯一一条没有用 SESSION_AZIENDA_LIST 限定范围的 BG001_BU001 语句，
+   它靠 CTE_L1_AZI 定范围，所以单跑 TVS 不会误动视像的数据。 */
 CTE_L1_BU AS (
     SELECT DISTINCT CASE WHEN V_ENTITY = 'BX' THEN 'CXC030'
                 WHEN V_ENTITY = 'KT' THEN 'BG003_BU011'
@@ -3751,11 +4006,12 @@ INSERT INTO ZTAB_CPM_LOG(CPM, STEP, EXECTIME, CREATEBY, COD_SCENARIO, COD_PERIOD
                   WHERE 1 = 1
                     AND COD_SCENARIO = P_SCENARIO
                     AND COD_PERIODO = P_PERIODO
-                    --AND (COD_AZIENDA LIKE '17%' OR COD_AZIENDA = '6240')
+                    -- AND (COD_AZIENDA LIKE '17%' OR COD_AZIENDA = '6240')
                     AND COD_AZIENDA IN (SELECT ELEM FROM SESSION_AZIENDA_LIST
                                     WHERE SESSION_ID = V_SESSION_ID
                                       AND (ELEM LIKE '17%' OR ELEM = '6240')
                                     )
+                    AND (D_DIFF_TYPE IS NULL OR D_DIFF_TYPE = 'ZZZZ') -- ALTER BY LIYIFAN1.EX 20261204 新增限制条件
                     AND PROVENIENZA = 'CPM_SP_M2M_REV_M'
                     ) A
           INNER JOIN (SELECT GJAHR,
@@ -3807,6 +4063,7 @@ INSERT INTO ZTAB_CPM_LOG(CPM, STEP, EXECTIME, CREATEBY, COD_SCENARIO, COD_PERIOD
                           WHERE SESSION_ID = V_SESSION_ID
                             AND (ELEM LIKE '17%' OR ELEM = '6240')
                         )
+     AND (D_DIFF_TYPE IS NULL OR D_DIFF_TYPE = 'ZZZZ') -- ALTER BY LIYIFAN1.EX 20261204 新增限制条件
      AND COD_DEST3 IN (SELECT ELEM
                          FROM SESSION_V_REF_DEST3_NONAME
                         WHERE SESSION_ID = V_SESSION_ID
@@ -3835,6 +4092,7 @@ INSERT INTO ZTAB_CPM_LOG(CPM, STEP, EXECTIME, CREATEBY, COD_SCENARIO, COD_PERIOD
                       WHERE SESSION_ID = V_SESSION_ID AND HIE = '01'
                         AND NODE = 'HW')
      AND PROVENIENZA = 'CPM_SP_M2M_REV_M'
+     AND (D_DIFF_TYPE IS NULL OR D_DIFF_TYPE = 'ZZZZ') -- ALTER BY LIYIFAN1.EX 20261204 新增限制条件
   ;
 
 
@@ -4497,6 +4755,8 @@ ON T.OID = D.OID
       FAC_MANG_REV, IM_MANG_REV, FAC_CADJ_REV, CN_CADJ_REV, VAR_ALLOC_COST, COD_DEST1, BILL_QTY,
       DOM_PSI_COST, FAC_EXTERNAL_SALE_COST, D_MINILED,
       D_EFF_CLASS, D_BU_SHOP, D_EC_STORE, D_UNICUSTGRP, D_BRANCH, D_CHANNEL_BU
+      -- 20261223_FJF_ADD 二期分公司新增13字段，冲销行继承原行维度
+      , BAC_AZIENDA, BAC_SRC_AZIENDA, IS_SMALL_B, SHIP_QTY, ORDER_QTY, MAP_REV1, MAP_DIS1, MAP_DIS3, MAP_DIS4, MAP_DIS5, MAP_DIS6, MAP_DIS30, MAP_DIS34
     )
     SELECT NEWID(), T.COD_SCENARIO, T.COD_PERIODO, 'BSFT', 'S640100', T.COD_AZIENDA, T.COD_DEST2, T.COD_DEST3,
            NVL(T.COD_DEST4, 'ZZZZ'),
@@ -4523,6 +4783,8 @@ ON T.OID = D.OID
            0, 0, 0, 0, 0, T.COD_DEST1, 0,
            0, 0, T.D_MINILED,
            T.D_EFF_CLASS, T.D_BU_SHOP, T.D_EC_STORE, T.D_UNICUSTGRP, T.D_BRANCH, T.D_CHANNEL_BU
+           -- 20261223_FJF_ADD 二期分公司新增13字段，冲销行继承原行维度
+           , T.BAC_AZIENDA, T.BAC_SRC_AZIENDA, T.IS_SMALL_B, T.SHIP_QTY, T.ORDER_QTY, T.MAP_REV1, T.MAP_DIS1, T.MAP_DIS3, T.MAP_DIS4, T.MAP_DIS5, T.MAP_DIS6, T.MAP_DIS30, T.MAP_DIS34
       FROM AW_MR9_REVM05_000001_TEMP T
      WHERE T.COD_SCENARIO = P_SCENARIO
        AND T.COD_PERIODO  = P_PERIODO
@@ -4571,6 +4833,8 @@ ON T.OID = D.OID
       FAC_MANG_REV, IM_MANG_REV, FAC_CADJ_REV, CN_CADJ_REV, VAR_ALLOC_COST, COD_DEST1, BILL_QTY,
       DOM_PSI_COST, FAC_EXTERNAL_SALE_COST, D_MINILED,
       D_EFF_CLASS, D_BU_SHOP, D_EC_STORE, D_UNICUSTGRP, D_BRANCH, D_CHANNEL_BU
+      -- 20261223_FJF_ADD 二期分公司新增13字段，冲销行继承原行维度
+      , BAC_AZIENDA, BAC_SRC_AZIENDA, IS_SMALL_B, SHIP_QTY, ORDER_QTY, MAP_REV1, MAP_DIS1, MAP_DIS3, MAP_DIS4, MAP_DIS5, MAP_DIS6, MAP_DIS30, MAP_DIS34
     )
     SELECT NEWID(), T.COD_SCENARIO, T.COD_PERIODO, 'BSFT', 'S640100', T.COD_AZIENDA, T.COD_DEST2, T.COD_DEST3,
            NVL(T.COD_DEST4, 'ZZZZ'),
@@ -4597,6 +4861,8 @@ ON T.OID = D.OID
            0, 0, 0, 0, 0, T.COD_DEST1, 0,
            0, 0, T.D_MINILED,
            T.D_EFF_CLASS, T.D_BU_SHOP, T.D_EC_STORE, T.D_UNICUSTGRP, T.D_BRANCH, T.D_CHANNEL_BU
+           -- 20261223_FJF_ADD 二期分公司新增13字段，冲销行继承原行维度
+           , T.BAC_AZIENDA, T.BAC_SRC_AZIENDA, T.IS_SMALL_B, T.SHIP_QTY, T.ORDER_QTY, T.MAP_REV1, T.MAP_DIS1, T.MAP_DIS3, T.MAP_DIS4, T.MAP_DIS5, T.MAP_DIS6, T.MAP_DIS30, T.MAP_DIS34
       FROM AW_MR9_REVM05_000001_TEMP T
      WHERE T.COD_SCENARIO = P_SCENARIO
        AND T.COD_PERIODO  = P_PERIODO
@@ -4679,6 +4945,11 @@ END IF;
   ------------------------------------------------------------------------------
 
 --edit by lc 260207 分事业部跑
+/* 视像 TVS 拆分：此处有意不新增 V_ENTITY='TVS' 分支。
+   TVS 只跑单体，不调 CPM_SP_M2M_ZZFT_M（无物料总账成本分摊）。
+   注意：跑视像时仍按原样调 CPM_SP_M2M_ZZFT_M 并传 2000。
+   该过程内部如何展开 2000 不在本程序范围内，若它也按 LIKE 2 开头展开，
+   就仍会把 TVS 四家带进去，需要单独确认 CPM_SP_M2M_ZZFT_M，本次未改动它。 */
 IF V_ENTITY = 'BX' THEN
    CPM_SP_M2M_ZZFT_M(P_SCENARIO,P_PERIODO,'6700',SESSION_USER);
 END IF
@@ -4763,9 +5034,10 @@ UPDATE AW_MR9_REVM05_000001_TEMP t
                               ('GA00_DI_IN',
                                'GA00_DI_OUT',
                                'GA00_BF',
-                               'GA00_REV_KH',
-                               'GA00_PA_IN',
-                               'GA00_PA_OUT') THEN
+                               'GA00_REV_KH'
+                               /* 'GA00_PA_IN',
+                               'GA00_PA_OUT' */) --20261221_FJF_ADD REV005_STEP_5（计算原始及合并调整数据）涉及分公司划拨类别的，都放到单体收入、成本、销量调整数，里，其中分公司划拨类别 按照GA00_PA%判断
+                 or COD_CATEGORIA like 'GA00_PA%' THEN
                           NVL(MAP_QTY, 0)
                          ELSE
                           0
@@ -4792,18 +5064,20 @@ UPDATE AW_MR9_REVM05_000001_TEMP t
                                'GA00_DI_OUT',
                                'GA00_BF',
                                'GA00_REV_KH',
-                               'GA00_AF',
-                               'GA00_PA_IN',
-                               'GA00_PA_OUT') THEN
+                               'GA00_AF'
+                               /* 'GA00_PA_IN',
+                               'GA00_PA_OUT' */) --20261221_FJF_ADD REV005_STEP_5（计算原始及合并调整数据）涉及分公司划拨类别的，都放到单体收入、成本、销量调整数，里，其中分公司划拨类别 按照GA00_PA%判断
+                 or COD_CATEGORIA like 'GA00_PA%' THEN
                           NVL(ORG_REV, 0)
                          WHEN COD_CATEGORIA IN
                               ('GA00_DI_IN',
                                'GA00_DI_OUT',
                                'GA00_BF',
                                'GA00_REV_KH',
-                               'GA00_AF',
-                               'GA00_PA_IN',
-                               'GA00_PA_OUT') THEN
+                               'GA00_AF'
+                               /* 'GA00_PA_IN',
+                               'GA00_PA_OUT' */) --20261221_FJF_ADD REV005_STEP_5（计算原始及合并调整数据）涉及分公司划拨类别的，都放到单体收入、成本、销量调整数，里，其中分公司划拨类别 按照GA00_PA%判断
+                 or COD_CATEGORIA like 'GA00_PA%' THEN
                           NVL(ORG_REV, 0)
                          ELSE
                           0
@@ -4826,9 +5100,11 @@ UPDATE AW_MR9_REVM05_000001_TEMP t
                                 'GA00_DI_OUT',
                                 'GA00_BF',
                                 'GA00_REV_KH',
-                                'GA00_AF',
-                                'GA00_PA_IN',
-                                'GA00_PA_OUT','GA00_ALC_CN') THEN
+                                'GA00_AF'
+                ,'GA00_ALC_CN'
+                /* 'GA00_PA_IN',
+                               'GA00_PA_OUT' */) --20261221_FJF_ADD REV005_STEP_5（计算原始及合并调整数据）涉及分公司划拨类别的，都放到单体收入、成本、销量调整数，里，其中分公司划拨类别 按照GA00_PA%判断
+                 or COD_CATEGORIA like 'GA00_PA%' THEN
                            NVL(SALE_COGS, 0)
                           ELSE
                            0
@@ -4884,13 +5160,7 @@ SELECT distinct CASE
                   ELSE
                    aw.D_CNL_C_TYPE
                 END AS D_CNL_C_TYPE -- 渠道客户小类编码
-               ,
-                CASE
-                  WHEN nvl(AW.D_CHANNEL, '|') = '|' OR AW.D_CHANNEL = 'ZZZZ' THEN
-                   CUST_INFO.com_3rd_code
-                  ELSE
-                   AW.D_CHANNEL
-                END AS D_CHANNEL -- 销售渠道三级编码
+               /* ALTER BY 20261211 15:51 XIAOYACHAO.EX  手工调整数不再按客商取MDG公司三级分类，统一由后面「客商信息和物料信息补充更新」按D表逻辑补值 */
                ,
                 CASE
                   WHEN nvl(aw.D_PRO_CLASS, '|') = '|' OR
@@ -4953,7 +5223,6 @@ SELECT distinct CASE
                model_code,
                MATERIAL_GROUP_CODE,
                D_PRO_CLASS,
-               D_CHANNEL,
                D_MARKET_PNT,
                D_CNL_C_TYPE,
                COD_AZIENDA,
@@ -5007,7 +5276,6 @@ ON(
 WHEN MATCHED THEN
 UPDATE SET  T.D_MARKET_PNT = C.D_MARKET_PNT
       , T.D_CNL_C_TYPE = C.D_CNL_C_TYPE
-      , T.D_CHANNEL = C.D_CHANNEL
       , T.D_PRO_CLASS = C.D_PRO_CLASS
       , T.MATERIAL_GROUP_CODE = C.MATERIAL_GROUP_CODE
       , T.model_code = C.model_code
@@ -5099,7 +5367,10 @@ SET COD_AZI_CTP_ORG= '',
     COD_AZI_CTP= ''
 WHERE ((D_OPER_TYPE IN ('OPTY039','OPTY040') AND D_ADJ_TYPE = 'REV_01_221')
       /*ALTER BY LICHENG.EX 20261030 19:17 OPTY061 取消对方公司置空，仅 OPTY060 置空；恢复时把 'OPTY061' 加回 IN 列表*/
-      OR D_OPER_TYPE IN ('OPTY060')
+      /*ALTER BY LICHENG.EX 20261129 17:53 OPTY061 对方公司置空，把 'OPTY061' 加回 IN 列表*/
+      OR D_OPER_TYPE IN ('OPTY060','OPTY061','OPTY025','OPTY041')
+      /*ALTER BY SHEXUANXUAN.EX 20261205 12:15 OPTY025 对方公司置空*/
+      /*ALTER BY XIAOYACHAO.EX 20261205 18:23 OPTY041 对方公司置空，在OPTY025后新增*/
       /* 20261026 21:42 LICHENG.EX REV005_STEP_2-3 产出的研发费用品类间调整行，对方公司一并置空，不参与抵消 */
       OR (SRC_DETAIL = 'REVM05' AND D_ADJ_TYPE = 'REV_01_229'))
      AND COD_SCENARIO = P_SCENARIO
@@ -5222,8 +5493,10 @@ SELECT NODE,ELEM FROM SESSION_V_REF_AZIENDA S
              20260908 10：38 开放 20260810-1 shiqingfeng.ex 对方公司是中国区公司，不生成成本抵消数，开始测试
            */
            --20260929 中国区事业部成本9月不上线
-           /*WHEN NODE_200.ELEM IS NOT NULL
-             THEN 0*/
+           --20261130 中国区事业部成本11月上线
+           --edit by lc 20261206 14:13 取消对方公司是中国区公司，不生成成本抵消数
+           --WHEN NODE_200.ELEM IS NOT NULL
+             --THEN 0
            WHEN CN_SELL.COD_AZIENDA IS NOT NULL AND
                 CN_BUY.COD_AZIENDA IS NOT NULL THEN
             0
@@ -5846,6 +6119,7 @@ WHERE COD_SCENARIO = P_SCENARIO
          )
 
       )
+
   ;
 
 
@@ -6793,12 +7067,13 @@ USING (
     ),
     -- CTE 5: 排除的 DEST2（商显+日立利润中心）
     CTE_EXCL_DEST2 AS (
-        SELECT ELEM
+    /*ALTER BY 20261225 17:00 SONGYAOHUI.EX MGT202612230013 取消0103利润中心限制*/
+        /*SELECT ELEM
           FROM SESSION_V_REF_DEST2
          WHERE SESSION_ID = V_SESSION_ID
            AND NODE = '0103'
-        UNION ALL
-        SELECT '109080000' FROM DUAL UNION ALL
+        UNION ALL*/
+        SELECT '109080000' AS ELEM FROM DUAL UNION ALL
         SELECT '109081000' FROM DUAL UNION ALL
         SELECT '109083000' FROM DUAL UNION ALL
         SELECT '109082000' FROM DUAL UNION ALL
@@ -6818,7 +7093,14 @@ USING (
                -- 标志位：命中第一个UPDATE条件
                CASE WHEN EXISTS (SELECT 1 FROM CTE_HW_AZI H WHERE H.COD_AZIENDA = T.COD_AZIENDA)
                      AND EXISTS (SELECT 1 FROM CTE_DEST3_HW D WHERE D.ELEM = T.COD_DEST3)
-                     AND NOT EXISTS (SELECT 1 FROM CTE_HW_AZI H WHERE H.COD_AZIENDA = NVL(T.COD_AZI_CTP_ORG, '|') AND H.COD_AZIENDA NOT IN  ('6002','6015')) /*ALTER BY 20261013 XIAOYACHAO.EX 剔除6015*/
+                     AND NOT EXISTS (SELECT 1
+                                            FROM CTE_HW_AZI H
+                                           WHERE H.COD_AZIENDA = CASE
+                                                                    /*ALTER BY 20261208 14:56 SONGYAOHUI.EX 6015公司不判断对方公司*/
+                                                                    WHEN T.COD_AZIENDA = '6015' THEN '|'
+                                                                      ELSE NVL(T.COD_AZI_CTP_ORG, '|')
+                                                                    END
+                                           AND H.COD_AZIENDA NOT IN  ('6002','6015')) /*ALTER BY 20261013 XIAOYACHAO.EX 剔除6015*/
                      /*ALTER BY 20261013 XIAOYACHAO.EX 只有冰箱剔除6015客户*/
                      AND (NVL(T.CUST_CODE, '|') NOT IN (/*'4000033',*/ '1010132') AND T.COD_AZIENDA NOT LIKE '63%'
                          OR T.COD_AZIENDA LIKE '63%'
@@ -6897,22 +7179,25 @@ USING (
           , CASE WHEN AZ_BG003.COD_AZIENDA IS NOT NULL AND NVL(AW.COD_AZI_CTP_ORG,'|') = '6015'
                    THEN 0
                  --EDIT BY LC 20261101 2910政策记账方式不同于内销，在此做一段特殊逻辑处理
-                 WHEN NVL(AW.COD_AZIENDA,'|') = '2910' 
-                   THEN NVL(AW.ENT_REV,0) + NVL(AW.ENT_REV_ADJ,0) + NVL(AW.POLICY_AMT,0) + NVL(AW.POLICY_CASH_PD,0) + NVL(AW.ELIM_REV,0) + NVL(AW.CADJ_REV,0)
+                 --EDIT BY SHEXUANXUAN.EX 20261205 2910政策特殊处理取消
+                 --WHEN NVL(AW.COD_AZIENDA,'|') = '2910'
+                   --THEN NVL(AW.ENT_REV,0) + NVL(AW.ENT_REV_ADJ,0) + NVL(AW.POLICY_AMT,0) + NVL(AW.POLICY_CASH_PD,0) + NVL(AW.ELIM_REV,0) + NVL(AW.CADJ_REV,0)
                    ELSE NVL(AW.ENT_REV,0) + NVL(AW.ENT_REV_ADJ,0) + NVL(AW.POLICY_AMT,0) - NVL(AW.POLICY_CASH_PD,0) + NVL(AW.ELIM_REV,0) + NVL(AW.CADJ_REV,0)
             END AS MANG_REV --端到端收入-BG
           , CASE WHEN AZ_BG003.COD_AZIENDA IS NOT NULL AND NVL(AW.COD_AZI_CTP_ORG,'|') = '6015'
                    THEN 0
                  --EDIT BY LC 20261101 2910政策记账方式不同于内销，在此做一段特殊逻辑处理
-                 WHEN NVL(AW.COD_AZIENDA,'|') = '2910' 
-                   THEN NVL(AW.ENT_REV,0) + NVL(AW.ENT_REV_ADJ,0) + NVL(AW.POLICY_AMT,0) + NVL(AW.POLICY_CASH_PD,0) + NVL(AW.ELIM_REV,0) + NVL(AW.CADJ_REV,0)
+                 --EDIT BY SHEXUANXUAN.EX 20261205 2910政策特殊处理取消
+                 --WHEN NVL(AW.COD_AZIENDA,'|') = '2910'
+               --    THEN NVL(AW.ENT_REV,0) + NVL(AW.ENT_REV_ADJ,0) + NVL(AW.POLICY_AMT,0) + NVL(AW.POLICY_CASH_PD,0) + NVL(AW.ELIM_REV,0) + NVL(AW.CADJ_REV,0)
                    ELSE NVL(AW.ENT_REV,0) + NVL(AW.ENT_REV_ADJ,0) + NVL(AW.POLICY_AMT,0) - NVL(AW.POLICY_CASH_PD,0) + NVL(AW.ELIM_REV,0) + NVL(AW.CADJ_REV,0) + NVL(AW.FAC_CADJ_REV,0) + NVL(AW.CN_CADJ_REV,0)
             END AS FAC_MANG_REV  --工厂端收入-BU
           , CASE WHEN AZ_BG003.COD_AZIENDA IS NOT NULL AND NVL(AW.COD_AZI_CTP_ORG,'|') = '6015'
                    THEN 0
                 --EDIT BY LC 20261101 2910政策记账方式不同于内销，在此做一段特殊逻辑处理
-                 WHEN NVL(AW.COD_AZIENDA,'|') = '2910' 
-                   THEN NVL(AW.ENT_REV,0) + NVL(AW.ENT_REV_ADJ,0) + NVL(AW.POLICY_AMT,0) + NVL(AW.POLICY_CASH_PD,0) + NVL(AW.ELIM_REV,0) + NVL(AW.CADJ_REV,0)
+                --EDIT BY SHEXUANXUAN.EX 20261205 2910政策特殊处理取消
+                -- WHEN NVL(AW.COD_AZIENDA,'|') = '2910'
+                   --THEN NVL(AW.ENT_REV,0) + NVL(AW.ENT_REV_ADJ,0) + NVL(AW.POLICY_AMT,0) + NVL(AW.POLICY_CASH_PD,0) + NVL(AW.ELIM_REV,0) + NVL(AW.CADJ_REV,0)
                    ELSE NVL(AW.ENT_REV,0) + NVL(AW.ENT_REV_ADJ,0) + NVL(AW.POLICY_AMT,0) - NVL(AW.POLICY_CASH_PD,0) + NVL(AW.ELIM_REV,0) + NVL(AW.CADJ_REV,0)
             END AS IM_MANG_REV --国际营销收入-BU
           , CASE WHEN DEST3_HW.ELEM IS NOT NULL AND NVL(AW.SRC_DETAIL,'|') = 'HB_ADJM01'
@@ -6921,6 +7206,7 @@ USING (
                    THEN  NVL(AW.FAC_EXTERNAL_SALE_COST,0)
                       + NVL(AW.IM_SALE_COST,0)
                       + NVL(AW.END_UNREAL_GP,0)-NVL(AW.BEG_UNREAL_GP,0)+ NVL(AW.CADJ_COST,0)
+                      + NVL(AW.OTH_ASSESS_COST,0)  /*ALTER BY LIYIFAN1.EX 20261120 补总账成本分摊(OTH_ASSESS_COST)*/
                       + CASE WHEN AW.COD_AZIENDA in('1098','2910') AND NOT(AW.COD_SCENARIO='2026ACT' AND AW.COD_PERIODO='01')
                       --EDIT BY SXX 20261107 2910端到端合并成本逻辑，改成与1098一致
                                 THEN NVL(AW.ENT_COST,0) + NVL(AW.ENT_COST_ADJ,0)+ NVL(AW.CADJ_COST,0)
@@ -6985,14 +7271,19 @@ USING (
               --外销成本 非内部流转
               /*ALTER BY 20260831 XIAOYACHAO.EX 工厂端成本6002公司特殊处理*/
               WHEN DEST3_HW.ELEM IS NOT NULL AND AW.COD_AZIENDA = '6002' AND AW.COD_DEST2 = '101185000' THEN 0
-              WHEN DEST3_HW.ELEM IS NOT NULL AND AW.COD_AZIENDA = '6002' THEN NVL(AW.FAC_EXTERNAL_SALE_COST,0) + NVL(AW.ELIM_COST,0)
+              WHEN DEST3_HW.ELEM IS NOT NULL AND AW.COD_AZIENDA = '6002'
+                THEN NVL(AW.FAC_EXTERNAL_SALE_COST,0) + NVL(AW.ELIM_COST,0)
+                     + NVL(AW.OTH_ASSESS_COST,0)  /*ALTER BY LIYIFAN1.EX 20261120 补总账成本分摊(OTH_ASSESS_COST)*/
               /*ALTER BY 20261013 XIAOYACHAO.EX 增加6015公司*/
               WHEN DEST3_HW.ELEM IS NOT NULL AND AW.COD_AZIENDA = '6015' AND AW.COD_DEST2 IN (SELECT V2.ELEM FROM TGK_FIMA_HISENSE.V_REF_DEST2 V2 WHERE LENGTH(V2.NODE) = 4 AND V2.NODE IN ('0117','0118','0119','0120','0121'))
                 THEN NVL(AW.FAC_EXTERNAL_SALE_COST,0) + NVL(AW.ELIM_COST,0)
+                     + NVL(AW.OTH_ASSESS_COST,0)  /*ALTER BY LIYIFAN1.EX 20261120 补总账成本分摊(OTH_ASSESS_COST)*/
               /*ALTER BY 20260902 XIAOYACHAO.EX 我方是冰箱公司，交易对手是万高的取工厂端外销成本+抵消成本*/
-              WHEN (AW.COD_AZIENDA LIKE '63%' OR AW.COD_AZIENDA LIKE '67%' OR AW.COD_AZIENDA   IN ( '6000A','6000') ) AND NVL(AW.COD_AZI_CTP_ORG,'|') = '6002' THEN NVL(AW.FAC_EXTERNAL_SALE_COST,0) + NVL(AW.ELIM_COST,0)
+              WHEN (AW.COD_AZIENDA LIKE '63%' OR AW.COD_AZIENDA LIKE '67%' OR AW.COD_AZIENDA   IN ( '6000A','6000') ) AND NVL(AW.COD_AZI_CTP_ORG,'|') = '6002'
+                THEN NVL(AW.FAC_EXTERNAL_SALE_COST,0) + NVL(AW.ELIM_COST,0) + NVL(AW.OTH_ASSESS_COST,0)  /*ALTER BY LIYIFAN1.EX 20261120 补总账成本分摊(OTH_ASSESS_COST)*/
               /*ALTER BY 20261013 XIAOYACHAO.EX 我方是冰箱公司，交易对手是6015的取工厂端外销成本+抵消成本*/
-              WHEN (AW.COD_AZIENDA LIKE '63%' OR AW.COD_AZIENDA LIKE '67%' OR AW.COD_AZIENDA   IN ( '6000A','6000') ) AND NVL(AW.COD_AZI_CTP_ORG,'|') = '6015' THEN NVL(AW.FAC_EXTERNAL_SALE_COST,0) + NVL(AW.ELIM_COST,0)
+              WHEN (AW.COD_AZIENDA LIKE '63%' OR AW.COD_AZIENDA LIKE '67%' OR AW.COD_AZIENDA   IN ( '6000A','6000') ) AND NVL(AW.COD_AZI_CTP_ORG,'|') = '6015'
+                THEN NVL(AW.FAC_EXTERNAL_SALE_COST,0) + NVL(AW.ELIM_COST,0) + NVL(AW.OTH_ASSESS_COST,0)  /*ALTER BY LIYIFAN1.EX 20261120 补总账成本分摊(OTH_ASSESS_COST)*/
               WHEN DEST3_HW.ELEM IS NOT NULL
                   AND
                     NOT (
@@ -7002,7 +7293,7 @@ USING (
                           OR
                           ((AW.COD_AZIENDA LIKE '62%' OR AW.COD_AZIENDA LIKE '68%') AND (NVL(AW.COD_AZI_CTP_ORG,'|')  LIKE '62%' OR NVL(AW.COD_AZI_CTP_ORG,'|')  LIKE '68%'))
                         )
-                THEN NVL(AW.FAC_EXTERNAL_SALE_COST,0)
+                THEN NVL(AW.FAC_EXTERNAL_SALE_COST,0) + NVL(AW.OTH_ASSESS_COST,0)  /*ALTER BY LIYIFAN1.EX 20261120 补总账成本分摊(OTH_ASSESS_COST)*/
               --外销 内部流转
               WHEN AW.SRC_DETAIL = 'ELIM' AND DEST3_HA0.ELEM IS NOT NULL
                    AND
@@ -7043,7 +7334,7 @@ USING (
           END AS FAC_MANG_COST --工厂端成本-BU
         , CASE
             --EDIT BY LC 20261019 非国际营销机1098公司按以下逻辑取数
-            WHEN AZ_020.ELEM IS NULL AND AW.COD_AZIENDA NOT in ('1098') 
+            WHEN AZ_020.ELEM IS NULL AND AW.COD_AZIENDA NOT in ('1098')
             THEN NVL(AW.ENT_COST,0) + NVL(AW.ENT_COST_ADJ,0) + NVL(AW.CADJ_COST,0) + NVL(AW.ELIM_COST,0)
                     --外销成本
             WHEN DEST3_HW.ELEM IS NOT NULL
@@ -7303,7 +7594,8 @@ SELECT DISTINCT
                        AND AW.cust_code = '2031242'
                       THEN 'E4'
                       WHEN AW.D_ONOFFLINE = '020_ON_003'
-                       AND AW.COD_AZIENDA IN ('2600', '6746', '6847')
+                       /* ALTER BY 20261211 15:54 XIAOYACHAO.EX  客户2030797下沉F4公司范围补6800，与D表presum一致 */
+                       AND AW.COD_AZIENDA IN ('2600', '6746', '6847', '6800')
                        AND AW.cust_code = '2030797'
                       THEN 'F4'
                       WHEN AW.D_ONOFFLINE = '020_ON_003'
@@ -7323,7 +7615,9 @@ SELECT DISTINCT
             THEN NVL(CUST_INFO.channel_small_class_code,'ZZZZ') ELSE AW.D_CNL_C_TYPE END AS D_CNL_C_TYPE  --渠道客户小类
      , CASE WHEN NVL(LTRIM(AW.CUST_CODE),'ZZZZ') <> 'ZZZZ'
             THEN NVL(CUST_INFO.ind_small_class_code,'ZZZZ') ELSE AW.D_IND_C_TYPE END AS D_IND_C_TYPE  --行业客户小类
-     , CASE WHEN NVL(LTRIM(AW.CUST_CODE),'ZZZZ') <> 'ZZZZ'
+     , CASE WHEN AW.D_OPER_TYPE = 'OPTY040' AND AW.D_ADJ_TYPE = 'REV_01_221'
+            THEN AW.CUST_UNITY_NAME -- 20261130 LICHENG.EX OPTY040+REV_01_221 统一客户组不更新，保留目标表原值
+            WHEN NVL(LTRIM(AW.CUST_CODE),'ZZZZ') <> 'ZZZZ'
             THEN CUST_INFO.cust_unity_name ELSE AW.CUST_UNITY_NAME END AS CUST_UNITY_NAME  --统一客户组
      , CASE WHEN NVL(LTRIM(AW.CUST_CODE),'ZZZZ') <> 'ZZZZ'
             THEN CUST_INFO.credit_level ELSE AW.CREDIT_LEVEL_NAME END AS CREDIT_LEVEL_NAME  --信用等级
@@ -7358,7 +7652,9 @@ SELECT DISTINCT
            ELSE aw.D_BU_SHOP
       END AS D_BU_SHOP
 
-     , CASE WHEN nvl(aw.D_UNICUSTGRP,'|') = '|' OR aw.D_UNICUSTGRP = 'ZZZZ' OR CUST_INFO.cust_unity_code <> aw.D_UNICUSTGRP
+     , CASE WHEN aw.D_OPER_TYPE = 'OPTY040' AND aw.D_ADJ_TYPE = 'REV_01_221'
+           THEN aw.D_UNICUSTGRP -- 20261130 LICHENG.EX OPTY040+REV_01_221 统一客户组编码不更新，保留目标表原值
+           WHEN nvl(aw.D_UNICUSTGRP,'|') = '|' OR aw.D_UNICUSTGRP = 'ZZZZ' OR CUST_INFO.cust_unity_code <> aw.D_UNICUSTGRP
            THEN CUST_INFO.cust_unity_code
            ELSE aw.D_UNICUSTGRP
       END AS D_UNICUSTGRP
@@ -7404,6 +7700,7 @@ SELECT OID
      , D_ONOFFLINE
    --20260920FJF_ADD 二期新增字段
      ,D_EFF_CLASS,D_BU_SHOP,D_EC_STORE,D_UNICUSTGRP
+     ,D_OPER_TYPE,D_ADJ_TYPE -- 20261130 LICHENG.EX 补业务分类/调整类型，供外层判断 OPTY040+REV_01_221 不更新统一客户组
   FROM AW_MR9_REVM05_000001_TEMP PS
  WHERE COD_SCENARIO = P_SCENARIO
    AND COD_PERIODO = P_PERIODO
@@ -7515,7 +7812,11 @@ UPDATE AW_MR9_REVM05_000001_TEMP T
    SET D_EFF_CLASS   = NVL(T.D_EFF_CLASS, 'ZZZZ'),
        D_BU_SHOP     = NVL(T.D_BU_SHOP, 'ZZZZ'),
        D_EC_STORE    = NVL(T.D_EC_STORE, 'ZZZZ'),
-       D_UNICUSTGRP  = NVL(T.D_UNICUSTGRP, 'ZZZZ')
+       D_UNICUSTGRP  = NVL(T.D_UNICUSTGRP, 'ZZZZ'),
+       -- 20261223_FJF_ADD 二期分公司新增字段，字符列NVL兜底ZZZZ，数值列不兜
+       BAC_AZIENDA     = NVL(T.BAC_AZIENDA, 'ZZZZ'),
+       BAC_SRC_AZIENDA = NVL(T.BAC_SRC_AZIENDA, 'ZZZZ'),
+       IS_SMALL_B      = NVL(T.IS_SMALL_B, 'ZZZZ')
  WHERE T.COD_SCENARIO = P_SCENARIO
    AND T.COD_PERIODO  = P_PERIODO
    AND T.COD_AZIENDA IN (
@@ -7526,24 +7827,23 @@ UPDATE AW_MR9_REVM05_000001_TEMP T
   AND T.PROVENIENZA = 'CPM_SP_M2M_REV_M'
 ;
  COMMIT;
- 
- 
- 
+
 
 INSERT INTO ZTAB_CPM_LOG(CPM, STEP, EXECTIME, CREATEBY, COD_SCENARIO, COD_PERIODO, REMARK,COD_AZIENDA)
 VALUES('CPM_SP_M2M_REV_M', '二期新增维度处理', SYSDATE, SESSION_USER, P_SCENARIO, P_PERIODO, '二期新增维度处理',P_AZIENDA);
 COMMIT;
-  
+
 --20261022fjf_add REV005_STEP_999 二期新增维度处理
 MERGE INTO AW_MR9_REVM05_000001_TEMP T
 USING(
     SELECT S.OID,
       NVL(BMU.BMU_CODE, S.D_SALE_DEPT) AS D_SALE_DEPT,
       CASE WHEN S.COD_AZIENDA = '6700' AND S.CUST_CODE IN ('2171731', '2112453', '2020217', '2059117')
-          THEN 'S101'
+          THEN 'SI01'
         ELSE NVL(BR.D_BRANCH,'ZZZZ')
       END AS D_BRANCH,
-      NVL(CH.CHANNEL_BU_CODE,'ZZZZ') AS D_CHANNEL_BU,
+       --20261130_FJFADD 新增中国区渠道BU字段取数
+      CASE WHEN S.D_UNICUSTGRP = 'T0076' THEN 'D101' ELSE NVL(CH.CHANNEL_BU_CODE,'ZZZZ') END AS D_CHANNEL_BU,
       CASE WHEN S.COD_AZIENDA = '1180' OR S.COD_AZIENDA LIKE '12%'
           THEN CASE WHEN S.CN_CLASS_MARK_CODE = 'Z1' THEN '1' ELSE '2' END
          ELSE CASE WHEN S.D_UNICUSTGRP = 'T0076' THEN '1' ELSE '2' END
@@ -7555,24 +7855,27 @@ USING(
         AND T.COD_PERIODO  = P_PERIODO
         AND T.COD_AZIENDA IN (SELECT ELEM FROM SESSION_AZIENDA_LIST WHERE SESSION_ID = V_SESSION_ID )
       )S
-    LEFT JOIN 
+    LEFT JOIN
     (
       SELECT DISTINCT PROFITCENTER_CODE, BMU_CODE
       FROM TGK_FIMA_HISENSE.DIM_RULE_FI_MR_BMU_TO_PROFITCENTER
       WHERE DIM_FLAG = '01'
     ) BMU
     ON BMU.PROFITCENTER_CODE = S.COD_DEST2
-    LEFT JOIN 
+    LEFT JOIN
     (
       SELECT DISTINCT COD_AZIENDA, D_BRANCH
       FROM TGK_FIMA_HISENSE.DIM_RULE_FI_MR_AZIENDA_MAPPING_BRANCH
       WHERE D_BRANCH <> 'SI01'
     ) BR
     ON BR.COD_AZIENDA = S.COD_AZIENDA
-    LEFT JOIN 
-    (     
+    LEFT JOIN
+    (
       SELECT DISTINCT CHANNEL_BU_CODE,COM_3RD_CODE
       FROM TGK_FIMA_HISENSE.DIM_RULE_MRS_MR3_CHANNEL_BU_RELATION
+      WHERE NVL(START_TIME,'202401') <= SUBSTR(P_SCENARIO,0,4)||P_PERIODO
+      AND NVL(END_TIME,'999999') >= SUBSTR(P_SCENARIO,0,4)||P_PERIODO
+  --20261126FJF_ADD DIM_RULE_MRS_MR3_CHANNEL_BU_RELATION新增生效时间限制
     ) CH
     ON CH.COM_3RD_CODE = S.D_CHANNEL
   ) SRC
@@ -7583,6 +7886,7 @@ WHEN MATCHED THEN UPDATE SET
     T.D_CHANNEL_BU = SRC.D_CHANNEL_BU,
     T.D_STORE_TYPE = SRC.D_STORE_TYPE
 ;
+
 
 
 INSERT INTO ZTAB_CPM_LOG(CPM, STEP, EXECTIME, CREATEBY, COD_SCENARIO, COD_PERIODO, REMARK,COD_AZIENDA)
@@ -7610,13 +7914,19 @@ INSERT INTO ZTAB_CPM_LOG(CPM, STEP, EXECTIME, CREATEBY, COD_SCENARIO, COD_PERIOD
   (OID, COD_SCENARIO, COD_PERIODO, SRC_DETAIL, COD_CONTO, COD_AZIENDA, COD_DEST2, COD_DEST3, COD_DEST4, AGENCY_CODE, AGENCY_NAME, CUST_CODE, CUST_NAME, D_SALE_DEPT, D_CHANNEL, D_MODE, D_ONOFFLINE, D_CNL_C_TYPE, D_IND_C_TYPE, D_ECOM_BU, D_MARKET_PNT, D_PRO_SSER, D_SPEC_SEC, D_PRO_TYPE_S, D_PRO_STAGE, D_PRI_RANGE, D_PRO_SERIES, D_TECH_TYPE, D_PRO_CLASS, D_MODEL_LCA, D_PRO_TYPE, D_PRC_GRP, D_POL_CLASS, CUST_UNITY_NAME, CREDIT_LEVEL_NAME, CUST_NATURE_NAME, CUST_TYPE_NAME, SOLD_TO_CODE, SOLD_TO_NAME, MATERIAL_CODE, MATERIAL_NAME, IS_MINILED_CODE, SALE_MODEL_CODE, SALE_MODEL_NAME, MODEL_CODE, MODEL_NAME, BATCH_ID, MATERIAL_GROUP_CODE, SHOP_CODE, SHOP_NAME, MAP_QTY, ORG_REV, POLICY_AMT, ASSESSED_REV, SALE_COGS, BEG_UNREAL_GP, END_UNREAL_GP, COMB_COST, AVG_UNIT_COST, COMB_COST_AVG, PSI_COMB_COST, WTD_UNIT_COST, DOM_PSI_COST, OTH_ASSESS_COST, PROVENIENZA, USERUPD, DATEUPD, EN_VERSION, POLICY_CASH_PD, COD_CATEGORIA, CUSTOMER_MODEL, FAC_EXTERNAL_SALE_COST, FAC_EXTERNAL_SALE_REVENUE, IM_SALE_COST, COD_AZI_CTP, MANG_COST, D_DATA_BLOCK, D_DIFF_TYPE, D_ADJ_TYPE, CN_CLASS_MARK_CODE, CN_CLASS_MARK_NAME, SALE_CERT_TYPE, CN_SALE_COGS, CN_ORG_REV, CN_MAP_ZUM, COD_AZI_CTP_ORG, D_OPER_TYPE, ELIM_COST, ELIM_REV, COMB_REV, MANG_REV, ENT_QTY, ENT_QTY_ADJ, ELIM_QTY, CADJ_QTY, MANG_QTY, ENT_REV, ENT_REV_ADJ, CADJ_REV, ENT_COST, ENT_COST_ADJ, CADJ_COST, CN_ELIM_QTY, CN_MANG_QTY, CN_ELIM_REV, CN_MANG_REV, CN_ELIM_COST, CN_MANG_COST, BU_MANG_COST, FAC_MANG_COST, IM_MANG_COST, NOTE, ORG_QTY, FAC_MANG_REV, IM_MANG_REV, FAC_CADJ_REV, CN_CADJ_REV, VAR_ALLOC_COST, COD_DEST1, BILL_QTY,D_MINILED,ASSESS_MANG_COST,ASSESS_MANG_REV,ASSESS_MANG_QTY
   ,D_BUS_SCE_S,ASSESS_NM_ALLOC_COST,STD_QTY,MA_SALE_COGS, SHIPPING_ORDER
   --20260920FJF_ADD 二期新增字段
-  ,D_EFF_CLASS,D_BU_SHOP,D_EC_STORE,D_UNICUSTGRP,D_BRANCH,D_CHANNEL_BU
+  ,D_EFF_CLASS,D_BU_SHOP,D_EC_STORE,D_UNICUSTGRP,D_BRANCH,D_CHANNEL_BU,D_STORE_TYPE
+  -- 20261224_FJF_ADD 正式表新增D_STORE_TYPE字段透传（临时处理）
+  -- 20261223_FJF_ADD 二期分公司新增字段
+  ,BAC_AZIENDA,BAC_SRC_AZIENDA,IS_SMALL_B,SHIP_QTY,ORDER_QTY,MAP_REV1,MAP_DIS1,MAP_DIS3,MAP_DIS4,MAP_DIS5,MAP_DIS6,MAP_DIS30,MAP_DIS34
   )
 
   SELECT NEWID() OID, COD_SCENARIO, COD_PERIODO, SRC_DETAIL, COD_CONTO, COD_AZIENDA, COD_DEST2, COD_DEST3, COD_DEST4, AGENCY_CODE, AGENCY_NAME, CUST_CODE, CUST_NAME, D_SALE_DEPT, D_CHANNEL, D_MODE, D_ONOFFLINE, D_CNL_C_TYPE, D_IND_C_TYPE, D_ECOM_BU, D_MARKET_PNT, D_PRO_SSER, D_SPEC_SEC, D_PRO_TYPE_S, D_PRO_STAGE, D_PRI_RANGE, D_PRO_SERIES, D_TECH_TYPE, D_PRO_CLASS, D_MODEL_LCA, D_PRO_TYPE, D_PRC_GRP, D_POL_CLASS, CUST_UNITY_NAME, CREDIT_LEVEL_NAME, CUST_NATURE_NAME, CUST_TYPE_NAME, SOLD_TO_CODE, SOLD_TO_NAME, MATERIAL_CODE, MATERIAL_NAME, IS_MINILED_CODE, SALE_MODEL_CODE, SALE_MODEL_NAME, MODEL_CODE, MODEL_NAME, BATCH_ID, MATERIAL_GROUP_CODE, SHOP_CODE, SHOP_NAME, MAP_QTY, ORG_REV, POLICY_AMT, ASSESSED_REV, SALE_COGS, BEG_UNREAL_GP, END_UNREAL_GP, COMB_COST, AVG_UNIT_COST, COMB_COST_AVG, PSI_COMB_COST, WTD_UNIT_COST, DOM_PSI_COST, OTH_ASSESS_COST, PROVENIENZA, USERUPD, DATEUPD, EN_VERSION, POLICY_CASH_PD, COD_CATEGORIA, CUSTOMER_MODEL, FAC_EXTERNAL_SALE_COST, FAC_EXTERNAL_SALE_REVENUE, IM_SALE_COST, COD_AZI_CTP, MANG_COST, D_DATA_BLOCK, D_DIFF_TYPE, D_ADJ_TYPE, CN_CLASS_MARK_CODE, CN_CLASS_MARK_NAME, SALE_CERT_TYPE, CN_SALE_COGS, CN_ORG_REV, CN_MAP_ZUM, COD_AZI_CTP_ORG, D_OPER_TYPE, ELIM_COST, ELIM_REV, COMB_REV, MANG_REV, ENT_QTY, ENT_QTY_ADJ, ELIM_QTY, CADJ_QTY, MANG_QTY, ENT_REV, ENT_REV_ADJ, CADJ_REV, ENT_COST, ENT_COST_ADJ, CADJ_COST, CN_ELIM_QTY, CN_MANG_QTY, CN_ELIM_REV, CN_MANG_REV, CN_ELIM_COST, CN_MANG_COST, BU_MANG_COST, FAC_MANG_COST, IM_MANG_COST, NOTE, ORG_QTY, FAC_MANG_REV, IM_MANG_REV, FAC_CADJ_REV, CN_CADJ_REV, VAR_ALLOC_COST, COD_DEST1, BILL_QTY ,D_MINILED,ASSESS_MANG_COST,ASSESS_MANG_REV,ASSESS_MANG_QTY
     ,D_BUS_SCE_S,ASSESS_NM_ALLOC_COST,STD_QTY,MA_SALE_COGS, SHIPPING_ORDER
     --20260920FJF_ADD 二期新增字段
-    ,D_EFF_CLASS,D_BU_SHOP,D_EC_STORE,D_UNICUSTGRP,D_BRANCH,D_CHANNEL_BU
+    ,D_EFF_CLASS,D_BU_SHOP,D_EC_STORE,D_UNICUSTGRP,D_BRANCH,D_CHANNEL_BU,D_STORE_TYPE
+    -- 20261224_FJF_ADD 正式表新增D_STORE_TYPE字段透传（临时处理）
+    -- 20261223_FJF_ADD 二期分公司新增字段
+    ,BAC_AZIENDA,BAC_SRC_AZIENDA,IS_SMALL_B,SHIP_QTY,ORDER_QTY,MAP_REV1,MAP_DIS1,MAP_DIS3,MAP_DIS4,MAP_DIS5,MAP_DIS6,MAP_DIS30,MAP_DIS34
   FROM AW_MR9_REVM05_000001_TEMP
     WHERE COD_SCENARIO = P_SCENARIO
    AND COD_PERIODO = P_PERIODO
@@ -7742,6 +8052,84 @@ END IF;
 
 INSERT INTO ZTAB_CPM_LOG(CPM, STEP, EXECTIME, CREATEBY, COD_SCENARIO, COD_PERIODO, REMARK,COD_AZIENDA)
   VALUES('CPM_SP_M2M_REV_M', '更新正式表数据-管法显差所需FLAG', SYSDATE, SESSION_USER, P_SCENARIO, P_PERIODO, '更新完成',P_AZIENDA);
+  COMMIT;
+
+
+--EDIT BY LC 20261120 15:21 二期新增维度更新,合并后客商编码、合并后客商描述
+MERGE INTO AW_MR9_REVM05_000001 T
+USING (
+    SELECT
+        T0.ROWID AS RID,
+
+        COALESCE(
+            M.HB_CUST_CODE,
+      --20261215FJF_ADD 新增逻辑取数
+            /* CASE
+                WHEN T0.D_CHANNEL = 'V1' THEN T0.CUST_CODE
+            END, */cfg.fin_cust_code,
+      
+            T0.SOLD_TO_CODE,
+            T0.CUST_CODE,
+            'ZZZZ'
+        ) AS NEW_HB_CUST_CODE,
+
+        COALESCE(
+            M.HB_CUST_NAME,
+      --20261215FJF_ADD 新增逻辑取数
+            /* CASE
+                WHEN T0.D_CHANNEL = 'V1' THEN T0.CUST_NAME
+            END, */cfg.fin_cust_name,
+            T0.SOLD_TO_NAME,
+            T0.CUST_NAME,
+            'ZZZZ'
+        ) AS NEW_HB_CUST_NAME,
+    
+    --20261215FJF_ADD 新增逻辑取数
+    DD.crg_cust_group_code AS D_CC_CUSTGRP --商冷客户群
+
+    FROM AW_MR9_REVM05_000001 T0
+    LEFT JOIN TGK_FIMA_HISENSE.AW_RUL_HBCUST_000001 M
+      ON M.D_ONOFFLINE = T0.D_ONOFFLINE
+     AND M.D_CHANNEL   = T0.D_CHANNEL
+  
+  --20261215FJF_ADD 新增逻辑取数
+  LEFT JOIN 
+  (
+    SELECT DISTINCT company_code,src_cust_code,fin_cust_code,fin_cust_name
+    FROM TGK_FIMA_HISENSE.dim_rule_fi_mr_se_cust_reset_rule_cfg 
+    WHERE level_num = '5'
+  )cfg
+  ON T0.COD_AZIENDA = cfg.company_code
+  AND T0.CUST_CODE = cfg.src_cust_code
+  
+  --20261215FJF_ADD REV005_STEP_999 二期新增维度特殊处理 新增逻辑取数
+  LEFT JOIN 
+  (
+    SELECT DISTINCT company_code_mdg,cust_sap_code,crg_cust_group_code
+    FROM TGK_FIMA_HISENSE.dim_customer_company_info_dd
+  )dd 
+  ON T0.COD_AZIENDA = dd.company_code_mdg
+  AND T0.CUST_CODE = dd.cust_sap_code
+
+    WHERE T0.COD_SCENARIO = P_SCENARIO
+      AND T0.COD_PERIODO  = P_PERIODO
+      AND EXISTS (
+            SELECT 1
+              FROM SESSION_AZIENDA_LIST L
+             WHERE L.SESSION_ID = V_SESSION_ID
+               AND L.ELEM       = T0.COD_AZIENDA
+      )
+) S
+ON (T.ROWID = S.RID)
+WHEN MATCHED THEN
+    UPDATE SET
+        T.HB_CUST_CODE = S.NEW_HB_CUST_CODE,
+        T.HB_CUST_NAME = S.NEW_HB_CUST_NAME,
+    T.D_CC_CUSTGRP = S.D_CC_CUSTGRP
+        ;
+
+INSERT INTO ZTAB_CPM_LOG(CPM, STEP, EXECTIME, CREATEBY, COD_SCENARIO, COD_PERIODO, REMARK,COD_AZIENDA)
+  VALUES('CPM_SP_M2M_REV_M', '更新正式表数据-合并后客商', SYSDATE, SESSION_USER, P_SCENARIO, P_PERIODO, '更新完成',P_AZIENDA);
   COMMIT;
 
 DELETE
