@@ -7,9 +7,9 @@ CREATE OR REPLACE PROCEDURE CPM_SP_M2M_ARP_TOV_M(
   /*******************************************************************************
    *                              存储过程说明
    *-----------------------------------------------------------------------------
-   * 最后更新时间：20261221 16:55
-   * 本次修改：ALTER BY 20261221 16:55 ZHOUHONG.EX SELECT * 改为显式字段，逻辑不变。
-   * 上次修改：ALTER BY 20261211 18:00 SHIQINGFENG.EX 收入利润中心映射新增批次0，按公司+利润中心匹配并优先于批次1，占用映射不变。
+   * 最后更新时间：20261228 11:00
+   * 本次修改：ALTER BY 20261228 11:00 SHIQINGFENG.EX ARPM02来源按物理类别匹配，适配AG新增的ZAMOUNT_L2数据行。
+   * 上次修改：ALTER BY 20261221 16:55 ZHOUHONG.EX SELECT * 改为显式字段，逻辑不变。
    *
    * 过程名称  ：CPM_SP_M2M_ARP_TOV_M
    * 功能描述  ：装载应收周转计算汇总表
@@ -17,6 +17,7 @@ CREATE OR REPLACE PROCEDURE CPM_SP_M2M_ARP_TOV_M(
    * 目标表    ：AW_MR9_ARPM03_000001
    *
    * 修改历史：
+   *   ALTER BY 20261228 11:00 SHIQINGFENG.EX ARPM02来源按物理类别匹配，适配AG新增的ZAMOUNT_L2数据行。
    *   ALTER BY 20261221 16:55 ZHOUHONG.EX SELECT * 改为显式字段，逻辑不变。
    *   ALTER BY 20261211 18:00 SHIQINGFENG.EX 收入利润中心映射新增批次0，按公司+利润中心匹配并优先于批次1，占用映射不变。
    *   ALTER BY 20261210 19:55 SHIQINGFENG.EX 核心利润调整取数变换符号，金额取负。
@@ -482,14 +483,14 @@ BEGIN
             , TRIM(A.CUST_CODE)
             , TRIM(A.COD_DEST2)
   ),
-  /* ARPM02来源：单次读取，根据ME_AGE_FLAG、MB_AGE_FLAG判断生成ZAMOUNT或ZAMOUNT_L2。 */
+  /* ARPM02来源：单次读取，ZAMOUNT/ZAMOUNT_L2已由AG按口径落成物理行，直接按物理类别与标识校验。 */
   ARPM02_SOURCE AS (
     SELECT A.COD_SCENARIO
         , A.COD_PERIODO
         , A.COD_AZIENDA
         , '1122000000' AS COD_CONTO
         
-        , C.COD_CATEGORIA
+        , A.COD_CATEGORIA
         , A.GRP_SCOPE
         , TRIM(A.CUST_CODE) AS CUST_CODE
         , A.CUST_NAME
@@ -529,13 +530,6 @@ BEGIN
         
         , 'ARPM02-账龄表' AS SRC_DETAIL
       FROM AW_MR9_ARPM02_000001 A
-      /* 周转类别维度展开：ME命中出ZAMOUNT、MB命中出ZAMOUNT_L2，两者都命中时各出一行。 */
-      
-      CROSS JOIN (
-        SELECT 'ZAMOUNT' AS COD_CATEGORIA FROM DUAL
-        UNION ALL
-        SELECT 'ZAMOUNT_L2' AS COD_CATEGORIA FROM DUAL
-      ) C
       LEFT JOIN ARPM01_ADJ_SUM ADJ
         ON ADJ.COD_SCENARIO = A.COD_SCENARIO
       AND ADJ.COD_PERIODO = A.COD_PERIODO
@@ -564,10 +558,10 @@ BEGIN
       )
       
       AND A.TOV_FLAG = 'Y'
-      
+      /* ALTER BY 20261228 11:00 SHIQINGFENG.EX ARPM02按类别落物理行后，直接按物理类别匹配，不再交叉展开ZAMOUNT/ZAMOUNT_L2。 */
       AND (
-            (C.COD_CATEGORIA = 'ZAMOUNT'    AND A.ME_AGE_FLAG IN ('AR', 'CA', 'A10'))
-            OR (C.COD_CATEGORIA = 'ZAMOUNT_L2' AND A.MB_AGE_FLAG IN ('AR', 'CA', 'A10'))
+            (A.COD_CATEGORIA = 'ZAMOUNT'    AND A.ME_AGE_FLAG IN ('AR', 'CA', 'A10'))
+            OR (A.COD_CATEGORIA = 'ZAMOUNT_L2' AND A.MB_AGE_FLAG IN ('AR', 'CA', 'A10'))
           )
   ),
   /* IMOCC来源：不提前映射D_BG，集团范围与收入来源一致，按当前公司和对方公司的组织节点关系判断。 */

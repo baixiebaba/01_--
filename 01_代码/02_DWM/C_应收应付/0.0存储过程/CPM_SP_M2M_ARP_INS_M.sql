@@ -7,9 +7,9 @@ CREATE OR REPLACE PROCEDURE CPM_SP_M2M_ARP_INS_M(
   /*******************************************************************************
    *                              存储过程说明
    *-----------------------------------------------------------------------------
-   * 最后更新时间：20261126 19:30
-   * 本次修改：ALTER BY 20261126 19:30 SHIQINGFENG.EX 新增
-   * 上次修改：
+   * 最后更新时间：20261228 11:00
+   * 本次修改：ALTER BY 20261228 11:00 SHIQINGFENG.EX ARPM02取数限定ZAMOUNT类别，避免新增的ZAMOUNT_L2物理行重复汇总。
+   * 上次修改：ALTER BY 20261126 19:30 SHIQINGFENG.EX 新增
    *
    * 过程名称  ：CPM_SP_M2M_ARP_INS_M
    * 功能描述  ：根据投保信息和往来账龄，更新投保本位币金额、账龄金额及未覆盖比例
@@ -17,6 +17,7 @@ CREATE OR REPLACE PROCEDURE CPM_SP_M2M_ARP_INS_M(
    * 目标表    ：AW_MR6_ARPINS_000001
    *
    * 修改历史：
+   *   ALTER BY 20261228 11:00 SHIQINGFENG.EX ARPM02取数限定ZAMOUNT类别，避免新增的ZAMOUNT_L2物理行重复汇总。
    *   ALTER BY 20261126 19:30 SHIQINGFENG.EX 新增
    ******************************************************************************/
   V_SCENARIO      VARCHAR2(30);
@@ -148,6 +149,8 @@ BEGIN
                 FROM AW_MR9_ARPM02_000001 A
                WHERE A.COD_SCENARIO = V_SCENARIO
                  AND A.COD_PERIODO = V_PERIODO
+                 /* ALTER BY 20261228 11:00 SHIQINGFENG.EX 仅取管理口径物理行，避免ZAMOUNT_L2物理行重复汇总。 */
+                 AND A.COD_CATEGORIA = 'ZAMOUNT'
                  AND A.LE_AGE_FLAG = 'AR'
                  AND A.COD_AZIENDA IN (
                        SELECT ELEM

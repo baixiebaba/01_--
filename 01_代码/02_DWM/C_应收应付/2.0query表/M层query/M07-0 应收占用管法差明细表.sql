@@ -1,15 +1,16 @@
 /*******************************************************************************
  *                                  查询说明
  *-----------------------------------------------------------------------------
- * 最后更新时间：20261110 11:09
- * 本次修改：ALTER BY 20261110 11:09 SHIQINGFENG.EX 特殊剔除改按M02周转取数标识TOV_FLAG判断，移除公司客商剔除配置匹配。
- * 上次修改：ALTER BY 20261103 14:08 SHIQINGFENG.EX 为公司分类层级关联增加 COD_GERARCHIA='01' 限制，未修改业务逻辑。
+ * 最后更新时间：20261228 11:00
+ * 本次修改：ALTER BY 20261228 11:00 SHIQINGFENG.EX ARPM02来源限定ZAMOUNT类别，避免新增的ZAMOUNT_L2物理行重复取数。
+ * 上次修改：ALTER BY 20261110 11:09 SHIQINGFENG.EX 特殊剔除改按M02周转取数标识TOV_FLAG判断，移除公司客商剔除配置匹配。
  *   ALTER BY 20261029 11:18 SHIQINGFENG.EX COMPANY_NAME改为通过F_TGK_GET_DIMNAME函数获取。
  *
  * 查询名称  ：应收占用管法差明细表
  * 源表      ：AW_MR9_ARPM02_000001、AW_MR9_ARPM03_000001、TGK_FIMA_HISENSE.V_ED_D_CHANNEL_FLAT 等，详见正文。
  *
  * 修改历史：
+ *   ALTER BY 20261228 11:00 SHIQINGFENG.EX ARPM02来源限定ZAMOUNT类别，避免新增的ZAMOUNT_L2物理行重复取数。
  *   ALTER BY 20261110 11:09 SHIQINGFENG.EX 特殊剔除改按M02周转取数标识TOV_FLAG判断，移除公司客商剔除配置匹配。
  *   ALTER BY 20261103 14:08 SHIQINGFENG.EX 为公司分类层级关联增加 COD_GERARCHIA='01' 限制，未修改业务逻辑。
  *   ALTER BY 20261103 09:53 SHIQINGFENG.EX 周转分析渠道维度更换为渠道BU（D_TOV_CHAN→D_CHANNEL_BU），字段注释与段注释同步更新，未修改其它逻辑。
@@ -136,6 +137,8 @@ M02_BASE AS (
         ON H.COMPANY_CODE = A.COD_AZIENDA
      WHERE A.COD_SCENARIO = ${$Scenario.code}
        AND A.COD_PERIODO = LPAD(${$Period.code}, 2, '0')
+       /* ALTER BY 20261228 11:00 SHIQINGFENG.EX 仅取管理口径物理行，避免ZAMOUNT_L2物理行重复取数。 */
+       AND A.COD_CATEGORIA = 'ZAMOUNT'
        AND (
              A.LE_AGE_FLAG IN ('AR', 'CA', 'A10')
           OR A.ME_AGE_FLAG IN ('AR', 'CA', 'A10')
