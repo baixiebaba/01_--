@@ -1,12 +1,9 @@
 /*******************************************************************************
  *                                  脚本说明
  *-----------------------------------------------------------------------------
- * 最后更新时间：20261224 15:29
- * 本次修改：ALTER BY 20261224 15:29 zhouhong.ex ⑦ZRSD033 600 段替代字段按设计文档 1224 确认调整：数量 lfimg-fkimg→pgimg-fkimg；过滤增加 wbsta<>'A'；biz_dt erdat→widat；src_bill_no vbeln→vbelv；src_bill_line posnr→posnv；700/800/900 段过滤补充 wbstk<>'A'。
- * 上次修改：ALTER BY 20261223 19:45 jiying.ex 客商编码 cust_mdm_code 统一去前缀0（⑤MKOL/⑥MSLB/⑧ZLAGRIR02/⑨ZMB005 的 lifnr、⑦ZRSD033 的 cust_code 套 LTRIM(...,'0')；①S031 仍留空），同步设计文档 1223 修改。
- * 上次修改：ALTER BY 20261221 19:05 zhouhong.ex 新增字段 cust_supp_type（SAP客商类型：C 客户 / S 供应商；①S031 留空，⑤MKOL/⑥MSLB/⑧ZLAGRIR02/⑨ZMB005 固定 S，⑦ZRSD033 固定 C），与设计文档 1221 新增字段同步。
- * 上次修改：ALTER BY 20261221 13:55 zhouhong.ex ①S031 增加数量与金额同时为 0 的过滤（end_inv_qty=0 且 end_inv_amt=0 不取）。
- * 上次修改：ALTER BY 20261218 18:45 zhouhong.ex ⑤MKOL、⑥MSLB、⑦ZRSD033、⑨ZMB005 库存金额 inv_bcy_amt 改为 数量×MBEWH 单价÷MBEWH.peinh（与设计文档 1218 修改同步）。
+ * 最后更新时间：20261228 17:05
+ * 本次修改：ALTER BY 20261228 17:05 zhouhong.ex DIM 规则库（loc_attr、vmi_supp）增加生效/失效期间过滤（vaild_fr/vaild_to）。
+ * 上次修改：ALTER BY 20261224 15:29 zhouhong.ex ⑦ZRSD033 600 段替代字段按设计文档 1224 确认调整：数量 lfimg-fkimg→pgimg-fkimg；过滤增加 wbsta<>'A'；biz_dt erdat→widat；src_bill_no vbeln→vbelv；src_bill_line posnr→posnv；700/800/900 段过滤补充 wbstk<>'A'。
  *
  * 脚本名称  ：dwd_fi_mr_inv_stock_detail_mi
  * 功能描述  ：生产物资库存明细（在库/发出在途/采购在途）：①S031 在库汇总 + ⑤MKOL 寄售 + ⑥MSLB 带料外协 + ⑦ZRSD033 发出在途 + ⑧ZLAGRIR02 采购在途 + ⑨ZMB005 理论库存；按 dt_month + ods_src 先删后插。
@@ -14,6 +11,7 @@
  * 目标表    ：test.dwd_fi_mr_inv_stock_detail_mi
  *
  * 修改历史：
+ *   ALTER BY 20261228 17:05 zhouhong.ex DIM 规则库（loc_attr、vmi_supp）增加生效/失效期间过滤（vaild_fr/vaild_to），⑤MKOL 4 处列名 start_dt/end_dt 按实际表列名改为 vaild_fr/vaild_to。
  *   ALTER BY 20261224 15:29 zhouhong.ex ⑦ZRSD033 700/800/900 段过滤补充 wbstk<>'A'（发货状态非 A 才入段），与 600 段 wbsta<>'A' 口径对齐。
  *   ALTER BY 20261224 14:10 zhouhong.ex ⑦ZRSD033 600 段替代字段按 1224 确认调整：数量 pgimg-fkimg、过滤加 wbsta<>'A'、biz_dt widat、src_bill_no vbelv、src_bill_line posnv。
  *   ALTER BY 20261223 19:45 jiying.ex 客商编码 cust_mdm_code 统一去前缀0：⑤MKOL/⑥MSLB/⑧ZLAGRIR02/⑨ZMB005 lifnr、⑦ZRSD033 cust_code 套 LTRIM(...,'0')；①S031 仍留空。
@@ -40,7 +38,7 @@ set @stock_dt = last_day(str_to_date(concat(@dt_month, '01'), '%Y%m%d')) ;
 /* ==================================================================== */
 /* 主装载：删除当月本源段 → 重新写入（幂等可重跑） */
 /* 来源段 ①S031：dwd_fi_mr_sap_inv_summary_di 按 spmon = @dt_month 等值取当月 */
-/* 取数限制条件：1) 排除规则库 dim_rule_fi_mr_inv_loc_attr 中 inv_stage_code = 'MM07' 对应的工厂+库位；2) 剔除 end_inv_qty 与 end_inv_amt 同时为 0 的行（ALTER BY 20261221 13:55 zhouhong.ex） */
+/* 取数限制条件：1) 排除规则库 dim_rule_fi_mr_inv_loc_attr 中 inv_stage_code = 'MM07' 对应的工厂+库位（按 vaild_fr/vaild_to 有效期过滤）；2) 剔除 end_inv_qty 与 end_inv_amt 同时为 0 的行（ALTER BY 20261221 13:55 zhouhong.ex） */
 /* ==================================================================== */
 DELETE FROM test.dwd_fi_mr_inv_stock_detail_mi
  WHERE dt_month = @dt_month
@@ -125,12 +123,14 @@ SELECT
   FROM dwd.dwd_fi_mr_sap_inv_summary_di s  /* 生产物资在库汇总（①S031，五套统一，DUPLICATE KEY，不聚合） */
  WHERE s.spmon = @dt_month  /* 增量：按分析期间 spmon 等值取数 */
    AND (COALESCE(s.end_inv_qty, 0) <> 0 OR COALESCE(s.end_inv_amt, 0) <> 0)  /* ALTER BY 20261221 13:55 zhouhong.ex 剔除数量与金额同时为 0 的行 */
-   AND NOT EXISTS (  /* 取数限制：排除规则库中 inv_stage_code='MM07' 对应的工厂+库位 */
+   AND NOT EXISTS (  /* 取数限制：排除规则库中 inv_stage_code='MM07' 对应的工厂+库位（有效期内） */
          SELECT 1
            FROM dim.dim_rule_fi_mr_inv_loc_attr r
           WHERE r.inv_stage_code = 'MM07'
             AND TRIM(r.werks_code) = TRIM(s.werks)
             AND TRIM(COALESCE(r.lgort_code, '')) = TRIM(COALESCE(s.lgort, ''))
+            AND (r.vaild_fr IS NULL OR r.vaild_fr <= @dt_month)  /* ALTER BY 20261228 17:05 zhouhong.ex 规则库增加生效/失效期间过滤 */
+            AND (r.vaild_to IS NULL OR r.vaild_to >= @dt_month)
        )
 ;
 
@@ -236,8 +236,8 @@ SELECT
                     AND TRIM(v.werks) = TRIM(m.werks)
                     AND TRIM(v.lgort) = TRIM(m.lgort)
                     AND LPAD(TRIM(v.supplier_code), 10, '0') = TRIM(m.lifnr)  /* 规则库供方码未补零（如 16786），源表 lifnr 为 10 位补零 → LPAD 后等值 */
-                    AND (v.start_dt IS NULL OR v.start_dt <= @dt_month)
-                    AND (v.end_dt IS NULL OR v.end_dt >= @dt_month)
+                    AND (v.vaild_fr IS NULL OR v.vaild_fr <= @dt_month)  /* ALTER BY 20261228 17:05 zhouhong.ex 字段名按实际表列名 vaild_fr/vaild_to */
+                    AND (v.vaild_to IS NULL OR v.vaild_to >= @dt_month)
                )
         UNION ALL
         /* ALTER BY 20261218 15:27 zhouhong.ex 取消lfgja/lfmon期间过滤，MKOL取实时全量 */
@@ -252,8 +252,8 @@ SELECT
                     AND TRIM(v.werks) = TRIM(m.werks)
                     AND TRIM(v.lgort) = TRIM(m.lgort)
                     AND LPAD(TRIM(v.supplier_code), 10, '0') = TRIM(m.lifnr)  /* 规则库供方码未补零（如 16786），源表 lifnr 为 10 位补零 → LPAD 后等值 */
-                    AND (v.start_dt IS NULL OR v.start_dt <= @dt_month)
-                    AND (v.end_dt IS NULL OR v.end_dt >= @dt_month)
+                    AND (v.vaild_fr IS NULL OR v.vaild_fr <= @dt_month)  /* ALTER BY 20261228 17:05 zhouhong.ex 字段名按实际表列名 vaild_fr/vaild_to */
+                    AND (v.vaild_to IS NULL OR v.vaild_to >= @dt_month)
                )
         UNION ALL
         /* ALTER BY 20261218 15:27 zhouhong.ex 取消lfgja/lfmon期间过滤，MKOL取实时全量 */
@@ -268,8 +268,8 @@ SELECT
                     AND TRIM(v.werks) = TRIM(m.werks)
                     AND TRIM(v.lgort) = TRIM(m.lgort)
                     AND LPAD(TRIM(v.supplier_code), 10, '0') = TRIM(m.lifnr)  /* 规则库供方码未补零（如 16786），源表 lifnr 为 10 位补零 → LPAD 后等值 */
-                    AND (v.start_dt IS NULL OR v.start_dt <= @dt_month)
-                    AND (v.end_dt IS NULL OR v.end_dt >= @dt_month)
+                    AND (v.vaild_fr IS NULL OR v.vaild_fr <= @dt_month)  /* ALTER BY 20261228 17:05 zhouhong.ex 字段名按实际表列名 vaild_fr/vaild_to */
+                    AND (v.vaild_to IS NULL OR v.vaild_to >= @dt_month)
                )
         UNION ALL
         /* ALTER BY 20261218 15:27 zhouhong.ex 取消lfgja/lfmon期间过滤，MKOL取实时全量 */
@@ -284,8 +284,8 @@ SELECT
                     AND TRIM(v.werks) = TRIM(m.werks)
                     AND TRIM(v.lgort) = TRIM(m.lgort)
                     AND LPAD(TRIM(v.supplier_code), 10, '0') = TRIM(m.lifnr)  /* 规则库供方码未补零（如 16786），源表 lifnr 为 10 位补零 → LPAD 后等值 */
-                    AND (v.start_dt IS NULL OR v.start_dt <= @dt_month)
-                    AND (v.end_dt IS NULL OR v.end_dt >= @dt_month)
+                    AND (v.vaild_fr IS NULL OR v.vaild_fr <= @dt_month)  /* ALTER BY 20261228 17:05 zhouhong.ex 字段名按实际表列名 vaild_fr/vaild_to */
+                    AND (v.vaild_to IS NULL OR v.vaild_to >= @dt_month)
                )
        ) b
   /* MBEWH 取价：按账套 union（600/700/800/900），取目标期间当期，同 matnr+bwkey 多行取 bwtar 为空者优先 */
