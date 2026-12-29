@@ -1,14 +1,15 @@
 /*******************************************************************************
  *                                  查询说明
  *-----------------------------------------------------------------------------
- * 最后更新时间：20261210 19:35
- * 本次修改：ALTER BY 20261210 19:35 SHIQINGFENG.EX 事业部校验改为保留收入行：匹配不到事业部时该列为空，不再剔除行。
- * 上次修改：ALTER BY 20261210 18:30 SHIQINGFENG.EX 增加映射后周转利润中心的事业部校验：收入所属事业部必须包含该利润中心，与TOV的MAPPED_FACT口径一致。
+ * 最后更新时间：20261229 11:08
+ * 本次修改：ALTER BY 20261229 11:08 ZHOUHONG.EX 收入过滤相关子查询改为左连接去重集合，避免逐行执行子查询以提升查询效率。
+ * 上次修改：ALTER BY 20261210 19:35 SHIQINGFENG.EX 事业部校验改为保留收入行：匹配不到事业部时该列为空，不再剔除行。
  *
  * 查询名称  ：应收周转收入明细表-收入过程数据检查
  * 源表      ：AW_MR9_REVM05_000001、TGK_FIMA_HISENSE.AW_RUL_COSMAP_000001、TGK_FIMA_HISENSE.AW_RUL_PCRMAP_000001、TGK_FIMA_HISENSE.AW_RUL_ATSMAP_000001、TGK_FIMA_HISENSE.V_REF_CATEGORIA、TGK_FIMA_HISENSE.AW_RUL_ARPCUS_000001、TGK_FIMA_HISENSE.AW_RUL_ARPPRC_000001、TGK_FIMA_HISENSE.DIM_RULE_FI_MR_AR_PROFIT_MAPPING 等，详见正文。
  *
  * 修改历史：
+ *   ALTER BY 20261229 11:08 ZHOUHONG.EX 收入过滤相关子查询改为左连接去重集合，避免逐行执行子查询以提升查询效率。
  *   ALTER BY 20261210 19:35 SHIQINGFENG.EX 事业部校验改为保留收入行：匹配不到事业部时该列为空，不再剔除行。
  *   ALTER BY 20261210 18:30 SHIQINGFENG.EX 增加映射后周转利润中心的事业部校验：收入所属事业部必须包含该利润中心，与TOV的MAPPED_FACT口径一致。
  *   ALTER BY 20261204 15:40 SHIQINGFENG.EX 集团归属改为输出编码SUB/GIN/GEX，WHERE里不再出现中文常量。
@@ -171,6 +172,15 @@ REVENUE_M05_AGG AS (
       JOIN REVENUE_PCR_SCOPE PS
         ON PS.COD_DEST2 = LTRIM(TRIM(A.COD_DEST2), '0')
        AND PS.COD_BG = ATS.COD_BG
+      /* ALTER BY 20261229 11:08 ZHOUHONG.EX 相关子查询改为左连接去重集合，避免逐行执行子查询。 */
+      LEFT JOIN (SELECT DISTINCT COD_AZIENDA, COD_BG FROM ATS_ALL_BG) S1
+        ON S1.COD_AZIENDA = TRIM(A.COD_AZIENDA)
+       AND S1.COD_BG = PS.COMPANY_SCOPE
+      LEFT JOIN (SELECT DISTINCT ELEM FROM TGK_FIMA_HISENSE.V_REF_AZIENDA WHERE HIE = '10') R10
+        ON R10.ELEM = A.COD_AZI_CTP_ORG
+      LEFT JOIN (SELECT DISTINCT COD_AZIENDA, COD_BG FROM ATS_ALL_BG) S2
+        ON S2.COD_AZIENDA = A.COD_AZI_CTP_ORG
+       AND S2.COD_BG = ATS.COD_BG
      WHERE A.COD_SCENARIO = ${$Scenario.code}
        AND A.COD_PERIODO = LPAD(${$Period.code}, 2, '0')
        AND A.COD_CONTO <> 'SEGP000'
@@ -179,21 +189,13 @@ REVENUE_M05_AGG AS (
        AND (   ATS.COD_BG LIKE '%BU%'
             OR ATS.COD_BG LIKE '%CXC%'
             OR PS.COMPANY_SCOPE IS NULL
-            OR EXISTS (SELECT 1
-                         FROM ATS_ALL_BG S
-                        WHERE S.COD_AZIENDA = TRIM(A.COD_AZIENDA)
-                          AND S.COD_BG = PS.COMPANY_SCOPE))
+            OR S1.COD_AZIENDA IS NOT NULL)
        /* 抵消行：对手方在集团内但不在本事业部范围时，该行不计收入。 */
        AND NOT (   A.COD_CATEGORIA = 'GA00_ELIM'
                AND NVL(A.SRC_DETAIL, 'ZZZZ') <> 'ZTAB_IM_ZB'
                AND A.COD_AZI_CTP_ORG IS NOT NULL
-               AND A.COD_AZI_CTP_ORG IN (SELECT ELEM
-                                           FROM TGK_FIMA_HISENSE.V_REF_AZIENDA
-                                          WHERE HIE = '10')
-               AND NOT EXISTS (SELECT 1
-                                 FROM ATS_ALL_BG S
-                                WHERE S.COD_AZIENDA = A.COD_AZI_CTP_ORG
-                                  AND S.COD_BG = ATS.COD_BG))
+               AND R10.ELEM IS NOT NULL
+               AND S2.COD_AZIENDA IS NULL)
      GROUP BY A.COD_SCENARIO
             , A.COD_PERIODO
             , A.COD_AZIENDA
