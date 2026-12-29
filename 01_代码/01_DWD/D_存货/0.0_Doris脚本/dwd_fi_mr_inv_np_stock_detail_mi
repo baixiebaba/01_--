@@ -1,0 +1,386 @@
+/*******************************************************************************
+ *                                  脚本说明
+ *-----------------------------------------------------------------------------
+ * 最后更新时间：20261228 18:20
+ * 本次修改：ALTER BY 20261228 18:20 zhouhong.ex 新建 DWD02 非生产物资库存明细脚本（①WMS 非生产库存 ②SAP summary ③ODS 科目余额表 三段同构）。
+ * 上次修改：无（新建）。
+ *
+ * 脚本名称  ：dwd_fi_mr_inv_np_stock_detail_mi
+ * 功能描述  ：非生产物资库存明细（detail）：①WMS 非生产库存 + ②SAP 库存汇总（非生产物资仓）+ ③ODS 科目余额表（蒙特雷/泰国/越南非生产原材料科目期末余额）；按 dt_month + ods_src 先删后插。
+ * 源表      ：ods.odsnp_wms_inv_lot_loc_id、odsnp_wms_inv_lot_att、odsnp_wms_bas_sku、odsnp_wms_bas_sku_multiwarehouse；ods.odss600/800_t001w、t001k、t001、t001l、mbewh；dwd.dwd_fi_mr_sap_inv_summary_di；dim.dim_rule_fi_mr_inv_loc_attr、dim.dim_fi_mr_material_dd、dim.dim_rule_fi_mr_inv_gl_acct_range；ods.ods_slt_s600_faglflext、ods.odsslt_s810_faglflext、ods.odss600_t001、ods.odss810_t001。
+ * 目标表    ：test.dwd_fi_mr_inv_np_stock_detail_mi
+ *
+ * 修改历史：
+ *   ALTER BY 20261228 18:20 zhouhong.ex 新建，按《存货-数据模型详细设计文档》DWD02-D（2026-12-25 版，20 字段）三段同构；①段工厂/公司/取价逻辑参照 HiData 脚本 40061（vmi_wms）。
+ ******************************************************************************/
+
+/* 运行参数：手工补数时指定月份（格式 YYYYMM01）；会话变量需在同一 session 按顺序执行 */
+set @year_month_day = '20261101' ;
+
+/* 期间：YYYYMM */
+set @dt_month = left(@year_month_day, 6) ;
+
+/* ==================================================================== */
+/* 主装载：三段同构，逐段 删除当月本源段 → 重新写入（幂等可重跑） */
+/* 来源段 ①WMS：ods.odsnp_wms_inv_lot_loc_id（organizationid = 'HISENSE_NP'，取最新数据、无期间列，直接打参数） */
+/* ALTER BY 20261228 18:20 zhouhong.ex 新建 ①WMS 非生产库存段 */
+/* ==================================================================== */
+DELETE FROM test.dwd_fi_mr_inv_np_stock_detail_mi
+ WHERE dt_month = @dt_month
+   AND ods_src = 'odsnp_wms_inv_lot_loc_id' ;
+
+INSERT INTO test.dwd_fi_mr_inv_np_stock_detail_mi
+(
+  dt_month, `year`, `month`
+, company_code, werks_code, np_warehouse_code, np_lgort_code, material_code
+, data_form, unit_code, qty, price_bcy_amt, price_unit, inv_bcy_amt
+, gl_account, currency_code, batch_no
+, system_src, ods_src, load_dt
+)
+WITH t001_600_800 AS  /* 工厂→记账公司映射：T001W(800∪600) → T001K(BWKEY) → T001(SPRAS='1') 取公司名/本位币；T001L 按工厂带出库位（脚本 40061 口径） */
+(
+  SELECT w.werks
+       , k.bukrs
+       , c.waers
+       , l.lgort
+    FROM ods.odss800_t001w w
+    LEFT JOIN ods.odss800_t001k k
+      ON w.mandt = k.mandt
+     AND w.bwkey = k.bwkey
+    LEFT JOIN ods.odss800_t001 c
+      ON k.mandt = c.mandt
+     AND k.bukrs = c.bukrs
+     AND c.spras = '1'
+    LEFT JOIN ods.odss800_t001l l
+      ON w.mandt = l.mandt
+     AND w.werks = l.werks
+  UNION ALL
+  SELECT w.werks
+       , k.bukrs
+       , c.waers
+       , l.lgort
+    FROM ods.odss600_t001w w
+    LEFT JOIN ods.odss600_t001k k
+      ON w.mandt = k.mandt
+     AND w.bwkey = k.bwkey
+    LEFT JOIN ods.odss600_t001 c
+      ON k.mandt = c.mandt
+     AND k.bukrs = c.bukrs
+     AND c.spras = '1'
+    LEFT JOIN ods.odss600_t001l l
+      ON w.mandt = l.mandt
+     AND w.werks = l.werks
+)
+, s600_800_mbewh AS  /* 物料评估价：600∪800 MBEWH 各物料+工厂取最新期间，verpr 优先、为空取 stprs，再除以价格单位 peinh（脚本 40061 口径） */
+(
+  SELECT matnr
+       , bwkey
+       , peinh
+       , price_amt
+    FROM (SELECT matnr
+               , bwkey
+               , peinh
+               , (CASE WHEN COALESCE(verpr, 0) = 0 THEN stprs ELSE verpr END) / NULLIF(peinh, 0) AS price_amt
+               , ROW_NUMBER() OVER (PARTITION BY matnr, bwkey ORDER BY lfgja DESC, lfmon DESC) AS rn
+            FROM ods.odss600_mbewh) t
+   WHERE rn = 1
+  UNION ALL
+  SELECT matnr
+       , bwkey
+       , peinh
+       , price_amt
+    FROM (SELECT matnr
+               , bwkey
+               , peinh
+               , (CASE WHEN COALESCE(verpr, 0) = 0 THEN stprs ELSE verpr END) / NULLIF(peinh, 0) AS price_amt
+               , ROW_NUMBER() OVER (PARTITION BY matnr, bwkey ORDER BY lfgja DESC, lfmon DESC) AS rn
+            FROM ods.odss800_mbewh) t
+   WHERE rn = 1
+)
+, wms_np AS  /* 非生产 WMS 库存批次库位：按 仓库+库位+物料+批次 汇总数量；工厂 = lotatt20 优先、空取 udf01 前 4 位；SAP 库存地 = lotatt15 第 6 位起、空取 udf01 第 4 位起 */
+(
+  SELECT a.warehouseid
+       , a.locationid
+       , a.lotnum
+       , a.sku
+       , bas.alternate_sku1
+       , MAX(bas.reportuom) AS reportuom
+       , SUM(a.qty) AS qty
+       , COALESCE(SUBSTR(d.lotatt15, 6), SUBSTR(bsm.udf01, 4)) AS sap_lgort
+       , COALESCE(d.lotatt20, SUBSTR(bsm.udf01, 1, 4)) AS werks
+    FROM ods.odsnp_wms_inv_lot_loc_id a
+    LEFT JOIN ods.odsnp_wms_inv_lot_att d
+      ON d.organizationid = a.organizationid
+     AND d.lotnum = a.lotnum
+    LEFT JOIN ods.odsnp_wms_bas_sku bas
+      ON bas.organizationid = a.organizationid
+     AND bas.customerid = a.customerid
+     AND bas.sku = a.sku
+    LEFT JOIN ods.odsnp_wms_bas_sku_multiwarehouse bsm
+      ON bsm.organizationid = bas.organizationid
+     AND bsm.customerid = bas.customerid
+     AND bsm.sku = bas.sku
+     AND bsm.warehouseid = a.warehouseid
+   WHERE a.organizationid = 'HISENSE_NP'
+   GROUP BY a.warehouseid
+          , a.locationid
+          , a.lotnum
+          , a.sku
+          , bas.alternate_sku1
+          , COALESCE(SUBSTR(d.lotatt15, 6), SUBSTR(bsm.udf01, 4))
+          , COALESCE(d.lotatt20, SUBSTR(bsm.udf01, 1, 4))
+)
+, wms_np_bukrs AS  /* 关联记账公司与本位币：t.werks = t001.werks AND sap 库存地 = t001.lgort（脚本 40061 口径，库位参与匹配） */
+(
+  SELECT t.warehouseid
+       , t.locationid
+       , t.lotnum
+       , t.sku
+       , t.alternate_sku1
+       , t.reportuom
+       , t.qty
+       , t.werks
+       , t001.bukrs
+       , t001.waers
+    FROM wms_np t
+    LEFT JOIN t001_600_800 t001
+      ON t.werks = t001.werks
+     AND t.sap_lgort = t001.lgort
+)
+, wms_np_price AS  /* 取价：先按 WMS sku、再按 alternate_sku1（MDG 物料号）两路匹配 MBEWH */
+(
+  SELECT t1.warehouseid
+       , t1.locationid
+       , t1.lotnum
+       , t1.sku
+       , t1.reportuom
+       , t1.qty
+       , t1.werks
+       , t1.bukrs
+       , t1.waers
+       , COALESCE(mbew.price_amt, mbew1.price_amt) AS price_amt
+       , COALESCE(mbew.peinh, mbew1.peinh) AS peinh
+    FROM wms_np_bukrs t1
+    LEFT JOIN s600_800_mbewh mbew
+      ON t1.werks = mbew.bwkey
+     AND t1.sku = LTRIM(mbew.matnr, '0')
+    LEFT JOIN s600_800_mbewh mbew1
+      ON t1.werks = mbew1.bwkey
+     AND t1.alternate_sku1 = LTRIM(mbew1.matnr, '0')
+)
+SELECT
+      CAST(@dt_month AS VARCHAR(6))                                           AS dt_month  /* 期间：参数 p_dt_month（YYYYMM） */
+    , CAST(LEFT(@dt_month, 4) AS VARCHAR(4))                                  AS `year`  /* 年 ＝ LEFT(dt_month,4) */
+    , CAST(RIGHT(@dt_month, 2) AS VARCHAR(2))                                 AS `month`  /* 月 ＝ RIGHT(dt_month,2) */
+    , CAST(COALESCE(TRIM(t1.bukrs), '') AS VARCHAR(10))                       AS company_code  /* 记账公司编码：T001K.BUKRS（经 werks+sap 库存地关联） */
+    , CAST(COALESCE(TRIM(t1.werks), '') AS VARCHAR(4))                        AS werks_code  /* 工厂编码：COALESCE(lotatt20, SUBSTR(udf01,1,4)) */
+    , CAST(TRIM(t1.warehouseid) AS VARCHAR(60))                               AS np_warehouse_code  /* 非生仓库编码：WMS.warehouseid 直取 */
+    , CAST(TRIM(t1.locationid) AS VARCHAR(60))                                AS np_lgort_code  /* 非生库位编码：WMS.locationid 直取 */
+    , CAST(TRIM(t1.sku) AS VARCHAR(40))                                       AS material_code  /* 物料编码：WMS.sku 直取 */
+    , CAST('MAT' AS VARCHAR(10))                                              AS data_form  /* 数据形态：常量 'MAT' */
+    , CAST(COALESCE(wl.base_unit_measure_mdg_code, t1.reportuom) AS VARCHAR(10)) AS unit_code  /* 单位：WMS 库存表无 unit 列，优先物料大表 base_unit_measure_mdg_code（40061 口径），空则取 WMS SKU 主数据 reportuom */
+    , CAST(COALESCE(t1.qty, 0) AS DECIMAL(27,9))                              AS qty  /* 数量：WMS.qty 按 仓库+库位+物料+批次 汇总直取（不做包换算） */
+    , CAST(COALESCE(t1.price_amt, 0) AS DECIMAL(27,9))                        AS price_bcy_amt  /* 成本单价：MBEWH verpr→stprs ÷ peinh；两价都缺→0 */
+    , CAST(COALESCE(t1.peinh, 1) AS DECIMAL(27,9))                            AS price_unit  /* 价格单位：MBEWH.peinh，空取 1 */
+    , CAST(COALESCE(t1.qty, 0) * COALESCE(t1.price_amt, 0) AS DECIMAL(27,9))  AS inv_bcy_amt  /* 金额：数量×成本单价；两价都缺→0 */
+    , NULL                                                                    AS gl_account  /* 科目编号：① 物料行无总账科目 → 置空 */
+    , CAST(TRIM(t1.waers) AS VARCHAR(3))                                      AS currency_code  /* 货币：公司本位币 T001.WAERS */
+    , CAST(TRIM(t1.lotnum) AS VARCHAR(30))                                    AS batch_no  /* 批次：WMS.lotnum 直取 */
+    , CAST('WMS' AS VARCHAR(10))                                              AS system_src  /* 来源系统：常量 'WMS' */
+    , CAST('odsnp_wms_inv_lot_loc_id' AS VARCHAR(30))                         AS ods_src  /* 来源表标识：常量 'odsnp_wms_inv_lot_loc_id' */
+    , NOW()                                                                   AS load_dt  /* 加载时间：系统生成 now() */
+  FROM wms_np_price t1
+  LEFT JOIN dim.dim_fi_mr_material_dd wl
+    ON t1.sku = LTRIM(wl.material_code, '0')
+;
+
+/* ==================================================================== */
+/* 来源段 ②summary：dwd_fi_mr_sap_inv_summary_di 按 spmon = @dt_month 等值取当月 */
+/* 取数限制条件：仅取规则库 dim_rule_fi_mr_inv_loc_attr 中 inv_stage_code = 'MM07'（非生产物资仓）且有效期命中的 工厂+库位 */
+/* ALTER BY 20261228 18:20 zhouhong.ex 新建 ②SAP 库存汇总段 */
+/* ==================================================================== */
+DELETE FROM test.dwd_fi_mr_inv_np_stock_detail_mi
+ WHERE dt_month = @dt_month
+   AND ods_src = 'SUMMARY' ;
+
+INSERT INTO test.dwd_fi_mr_inv_np_stock_detail_mi
+(
+  dt_month, `year`, `month`
+, company_code, werks_code, np_warehouse_code, np_lgort_code, material_code
+, data_form, unit_code, qty, price_bcy_amt, price_unit, inv_bcy_amt
+, gl_account, currency_code, batch_no
+, system_src, ods_src, load_dt
+)
+SELECT
+      CAST(@dt_month AS VARCHAR(6))                                           AS dt_month  /* 期间：参数 p_dt_month（YYYYMM） */
+    , CAST(LEFT(@dt_month, 4) AS VARCHAR(4))                                  AS `year`  /* 年 ＝ LEFT(dt_month,4) */
+    , CAST(RIGHT(@dt_month, 2) AS VARCHAR(2))                                 AS `month`  /* 月 ＝ RIGHT(dt_month,2) */
+    , CAST(TRIM(s.bukrs) AS VARCHAR(10))                                      AS company_code  /* 记账公司编码：summary.bukrs 直取 */
+    , CAST(TRIM(s.werks) AS VARCHAR(4))                                       AS werks_code  /* 工厂编码：summary.werks 直取 */
+    , NULL                                                                    AS np_warehouse_code  /* 非生仓库编码：summary 无 → 置空 */
+    , CAST(TRIM(s.lgort) AS VARCHAR(60))                                      AS np_lgort_code  /* 非生库位编码：summary.lgort 直取 */
+    , CAST(TRIM(s.matnr) AS VARCHAR(40))                                      AS material_code  /* 物料编码：summary.matnr 直取 */
+    , CAST('MAT' AS VARCHAR(10))                                              AS data_form  /* 数据形态：常量 'MAT' */
+    , CAST(TRIM(s.basme) AS VARCHAR(10))                                      AS unit_code  /* 单位：summary.basme 直取 */
+    , CAST(COALESCE(s.end_inv_qty, 0) AS DECIMAL(27,9))                       AS qty  /* 数量：summary.end_inv_qty 直取 */
+    , CAST(s.end_inv_wavg_amt / NULLIF(s.end_inv_qty, 0) AS DECIMAL(27,9))    AS price_bcy_amt  /* 成本单价：end_inv_wavg_amt ÷ end_inv_qty（除零 NULL） */
+    , CAST(1 AS DECIMAL(27,9))                                                AS price_unit  /* 价格单位：恒 1 */
+    , CAST(COALESCE(s.end_inv_amt, 0) AS DECIMAL(27,9))                       AS inv_bcy_amt  /* 金额：summary.end_inv_amt 直取 */
+    , NULL                                                                    AS gl_account  /* 科目编号：② 不适用 → 置空 */
+    , CAST(TRIM(s.hwaer) AS VARCHAR(3))                                       AS currency_code  /* 货币：summary.hwaer 直取 */
+    , NULL                                                                    AS batch_no  /* 批次：summary 无 → 置空 */
+    , CAST('SAP' AS VARCHAR(10))                                              AS system_src  /* 来源系统：常量 'SAP' */
+    , CAST('SUMMARY' AS VARCHAR(30))                                          AS ods_src  /* 来源表标识：常量 'SUMMARY' */
+    , NOW()                                                                   AS load_dt  /* 加载时间：系统生成 now() */
+  FROM dwd.dwd_fi_mr_sap_inv_summary_di s
+ WHERE s.spmon = @dt_month
+   AND EXISTS (  /* 取数限制：规则库 inv_stage_code='MM07'（非生产物资仓）对应的工厂+库位，按有效期过滤 */
+         SELECT 1
+           FROM dim.dim_rule_fi_mr_inv_loc_attr r
+          WHERE r.inv_stage_code = 'MM07'
+            AND TRIM(r.werks_code) = TRIM(s.werks)
+            AND TRIM(r.lgort_code) = TRIM(s.lgort)
+            AND (r.vaild_fr IS NULL OR r.vaild_fr <= @dt_month)
+            AND (r.vaild_to IS NULL OR r.vaild_to >= @dt_month)
+       )
+;
+
+/* ==================================================================== */
+/* 来源段 ③GL：ODS 科目余额表（600 账套：泰国 6012、越南 2023；810 账套：蒙特雷 6375） */
+/* 取数限制条件：公司 IN (6012, 2023) / (6375)；科目取规则库 dim_rule_fi_mr_inv_gl_acct_range（category_code='占用'，system_src=600/810，有效期命中） */
+/* 期末余额 = hslvt 期初 + hsl01~hsl{当月} 逐月累加（SAP FAGLFLEXT hslvt＝期初，hsl01~hsl12 每列＝当月发生数，同科目多行凭证级）；规则库 945 草稿待发布，发布前 dim 库无该表 */
+/* ALTER BY 20261228 18:20 zhouhong.ex 新建 ③ODS 科目余额表段（600） */
+/* ==================================================================== */
+DELETE FROM test.dwd_fi_mr_inv_np_stock_detail_mi
+ WHERE dt_month = @dt_month
+   AND ods_src = 'GL_BALANCE' ;
+
+INSERT INTO test.dwd_fi_mr_inv_np_stock_detail_mi
+(
+  dt_month, `year`, `month`
+, company_code, werks_code, np_warehouse_code, np_lgort_code, material_code
+, data_form, unit_code, qty, price_bcy_amt, price_unit, inv_bcy_amt
+, gl_account, currency_code, batch_no
+, system_src, ods_src, load_dt
+)
+SELECT
+      CAST(@dt_month AS VARCHAR(6))                                           AS dt_month  /* 期间：参数 p_dt_month（YYYYMM） */
+    , CAST(LEFT(@dt_month, 4) AS VARCHAR(4))                                  AS `year`  /* 年 ＝ LEFT(dt_month,4) */
+    , CAST(RIGHT(@dt_month, 2) AS VARCHAR(2))                                 AS `month`  /* 月 ＝ RIGHT(dt_month,2) */
+    , CAST(TRIM(b.rbukrs) AS VARCHAR(10))                                     AS company_code  /* 记账公司编码：科目余额表 rbukrs */
+    , NULL                                                                    AS werks_code  /* 工厂编码：科目余额行无工厂 → 置空 */
+    , NULL                                                                    AS np_warehouse_code  /* 非生仓库编码：科目余额行无 → 置空 */
+    , NULL                                                                    AS np_lgort_code  /* 非生库位编码：科目余额行无 → 置空 */
+    , NULL                                                                    AS material_code  /* 物料编码：科目余额行无物料 → 置空 */
+    , CAST('GL' AS VARCHAR(10))                                               AS data_form  /* 数据形态：常量 'GL' */
+    , NULL                                                                    AS unit_code  /* 单位：科目余额行无 → 置空 */
+    , NULL                                                                    AS qty  /* 数量：科目余额行无 → 置空 */
+    , NULL                                                                    AS price_bcy_amt  /* 成本单价：科目余额行无 → 置空 */
+    , NULL                                                                    AS price_unit  /* 价格单位：科目余额行无 → 置空 */
+    , CAST(SUM(  COALESCE(b.hslvt, 0)
+               + CASE WHEN RIGHT(@dt_month, 2) >= '01' THEN COALESCE(b.hsl01, 0) ELSE 0 END
+               + CASE WHEN RIGHT(@dt_month, 2) >= '02' THEN COALESCE(b.hsl02, 0) ELSE 0 END
+               + CASE WHEN RIGHT(@dt_month, 2) >= '03' THEN COALESCE(b.hsl03, 0) ELSE 0 END
+               + CASE WHEN RIGHT(@dt_month, 2) >= '04' THEN COALESCE(b.hsl04, 0) ELSE 0 END
+               + CASE WHEN RIGHT(@dt_month, 2) >= '05' THEN COALESCE(b.hsl05, 0) ELSE 0 END
+               + CASE WHEN RIGHT(@dt_month, 2) >= '06' THEN COALESCE(b.hsl06, 0) ELSE 0 END
+               + CASE WHEN RIGHT(@dt_month, 2) >= '07' THEN COALESCE(b.hsl07, 0) ELSE 0 END
+               + CASE WHEN RIGHT(@dt_month, 2) >= '08' THEN COALESCE(b.hsl08, 0) ELSE 0 END
+               + CASE WHEN RIGHT(@dt_month, 2) >= '09' THEN COALESCE(b.hsl09, 0) ELSE 0 END
+               + CASE WHEN RIGHT(@dt_month, 2) >= '10' THEN COALESCE(b.hsl10, 0) ELSE 0 END
+               + CASE WHEN RIGHT(@dt_month, 2) >= '11' THEN COALESCE(b.hsl11, 0) ELSE 0 END
+               + CASE WHEN RIGHT(@dt_month, 2) >= '12' THEN COALESCE(b.hsl12, 0) ELSE 0 END
+              ) AS DECIMAL(27,9))                                         AS inv_bcy_amt  /* 金额：科目余额表期末余额（hslvt 期初 + hsl01~hsl{当月} 逐月累加，每列＝当月发生数） */
+    , CAST(TRIM(b.racct) AS VARCHAR(20))                                      AS gl_account  /* 科目编号：科目余额表 racct */
+    , CAST(TRIM(t.waers) AS VARCHAR(3))                                       AS currency_code  /* 货币：公司本位币 T001.WAERS（科目余额表无币种列） */
+    , NULL                                                                    AS batch_no  /* 批次：科目余额行无 → 置空 */
+    , CAST('SAP-GL' AS VARCHAR(10))                                           AS system_src  /* 来源系统：常量 'SAP-GL' */
+    , CAST('GL_BALANCE' AS VARCHAR(30))                                       AS ods_src  /* 来源表标识：常量 'GL_BALANCE' */
+    , NOW()                                                                   AS load_dt  /* 加载时间：系统生成 now() */
+  FROM ods.ods_slt_s600_faglflext b
+  LEFT JOIN (SELECT bukrs, MAX(waers) AS waers FROM ods.odss600_t001 WHERE spras = '1' GROUP BY bukrs) t
+    ON t.bukrs = b.rbukrs
+ WHERE b.ryear = LEFT(@dt_month, 4)
+   AND b.rldnr = '0L'
+   AND b.rvers = '001'
+   AND b.rbukrs IN ('6012', '2023')
+   AND EXISTS (  /* 取数限制：规则库科目范围（system_src=600，按有效期命中） */
+         SELECT 1
+           FROM dim.dim_rule_fi_mr_inv_gl_acct_range g
+          WHERE g.category_code = '占用'
+            AND g.system_src = '600'
+            AND TRIM(g.acct_src_code) = TRIM(b.racct)
+            AND (g.valid_fr IS NULL OR g.valid_fr <= @dt_month)
+            AND (g.valid_to IS NULL OR g.valid_to >= @dt_month)
+       )
+ GROUP BY b.rbukrs
+        , b.racct
+        , t.waers
+;
+
+/* ==================================================================== */
+/* 来源段 ③GL：ODS 科目余额表（810 账套：蒙特雷 6375） */
+/* ALTER BY 20261228 18:20 zhouhong.ex 新建 ③ODS 科目余额表段（810） */
+/* ==================================================================== */
+INSERT INTO test.dwd_fi_mr_inv_np_stock_detail_mi
+(
+  dt_month, `year`, `month`
+, company_code, werks_code, np_warehouse_code, np_lgort_code, material_code
+, data_form, unit_code, qty, price_bcy_amt, price_unit, inv_bcy_amt
+, gl_account, currency_code, batch_no
+, system_src, ods_src, load_dt
+)
+SELECT
+      CAST(@dt_month AS VARCHAR(6))                                           AS dt_month  /* 期间：参数 p_dt_month（YYYYMM） */
+    , CAST(LEFT(@dt_month, 4) AS VARCHAR(4))                                  AS `year`  /* 年 ＝ LEFT(dt_month,4) */
+    , CAST(RIGHT(@dt_month, 2) AS VARCHAR(2))                                 AS `month`  /* 月 ＝ RIGHT(dt_month,2) */
+    , CAST(TRIM(b.rbukrs) AS VARCHAR(10))                                     AS company_code  /* 记账公司编码：科目余额表 rbukrs */
+    , NULL                                                                    AS werks_code  /* 工厂编码：科目余额行无工厂 → 置空 */
+    , NULL                                                                    AS np_warehouse_code  /* 非生仓库编码：科目余额行无 → 置空 */
+    , NULL                                                                    AS np_lgort_code  /* 非生库位编码：科目余额行无 → 置空 */
+    , NULL                                                                    AS material_code  /* 物料编码：科目余额行无物料 → 置空 */
+    , CAST('GL' AS VARCHAR(10))                                               AS data_form  /* 数据形态：常量 'GL' */
+    , NULL                                                                    AS unit_code  /* 单位：科目余额行无 → 置空 */
+    , NULL                                                                    AS qty  /* 数量：科目余额行无 → 置空 */
+    , NULL                                                                    AS price_bcy_amt  /* 成本单价：科目余额行无 → 置空 */
+    , NULL                                                                    AS price_unit  /* 价格单位：科目余额行无 → 置空 */
+    , CAST(SUM(  COALESCE(b.hslvt, 0)
+               + CASE WHEN RIGHT(@dt_month, 2) >= '01' THEN COALESCE(b.hsl01, 0) ELSE 0 END
+               + CASE WHEN RIGHT(@dt_month, 2) >= '02' THEN COALESCE(b.hsl02, 0) ELSE 0 END
+               + CASE WHEN RIGHT(@dt_month, 2) >= '03' THEN COALESCE(b.hsl03, 0) ELSE 0 END
+               + CASE WHEN RIGHT(@dt_month, 2) >= '04' THEN COALESCE(b.hsl04, 0) ELSE 0 END
+               + CASE WHEN RIGHT(@dt_month, 2) >= '05' THEN COALESCE(b.hsl05, 0) ELSE 0 END
+               + CASE WHEN RIGHT(@dt_month, 2) >= '06' THEN COALESCE(b.hsl06, 0) ELSE 0 END
+               + CASE WHEN RIGHT(@dt_month, 2) >= '07' THEN COALESCE(b.hsl07, 0) ELSE 0 END
+               + CASE WHEN RIGHT(@dt_month, 2) >= '08' THEN COALESCE(b.hsl08, 0) ELSE 0 END
+               + CASE WHEN RIGHT(@dt_month, 2) >= '09' THEN COALESCE(b.hsl09, 0) ELSE 0 END
+               + CASE WHEN RIGHT(@dt_month, 2) >= '10' THEN COALESCE(b.hsl10, 0) ELSE 0 END
+               + CASE WHEN RIGHT(@dt_month, 2) >= '11' THEN COALESCE(b.hsl11, 0) ELSE 0 END
+               + CASE WHEN RIGHT(@dt_month, 2) >= '12' THEN COALESCE(b.hsl12, 0) ELSE 0 END
+              ) AS DECIMAL(27,9))                                         AS inv_bcy_amt  /* 金额：科目余额表期末余额（hslvt 期初 + hsl01~hsl{当月} 逐月累加，每列＝当月发生数） */
+    , CAST(TRIM(b.racct) AS VARCHAR(20))                                      AS gl_account  /* 科目编号：科目余额表 racct */
+    , CAST(TRIM(t.waers) AS VARCHAR(3))                                       AS currency_code  /* 货币：公司本位币 T001.WAERS（科目余额表无币种列） */
+    , NULL                                                                    AS batch_no  /* 批次：科目余额行无 → 置空 */
+    , CAST('SAP-GL' AS VARCHAR(10))                                           AS system_src  /* 来源系统：常量 'SAP-GL' */
+    , CAST('GL_BALANCE' AS VARCHAR(30))                                       AS ods_src  /* 来源表标识：常量 'GL_BALANCE' */
+    , NOW()                                                                   AS load_dt  /* 加载时间：系统生成 now() */
+  FROM ods.odsslt_s810_faglflext b
+  LEFT JOIN (SELECT bukrs, MAX(waers) AS waers FROM ods.odss810_t001 WHERE spras = '1' GROUP BY bukrs) t
+    ON t.bukrs = b.rbukrs
+ WHERE b.ryear = LEFT(@dt_month, 4)
+   AND b.rldnr = '0L'
+   AND b.rvers = '001'
+   AND b.rbukrs = '6375'
+   AND EXISTS (  /* 取数限制：规则库科目范围（system_src=810，按有效期命中） */
+         SELECT 1
+           FROM dim.dim_rule_fi_mr_inv_gl_acct_range g
+          WHERE g.category_code = '占用'
+            AND g.system_src = '810'
+            AND TRIM(g.acct_src_code) = TRIM(b.racct)
+            AND (g.valid_fr IS NULL OR g.valid_fr <= @dt_month)
+            AND (g.valid_to IS NULL OR g.valid_to >= @dt_month)
+       )
+ GROUP BY b.rbukrs
+        , b.racct
+        , t.waers
+;
