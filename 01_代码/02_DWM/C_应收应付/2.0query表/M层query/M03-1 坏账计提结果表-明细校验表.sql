@@ -1,14 +1,15 @@
 /*******************************************************************************
  *                                  查询说明
  *-----------------------------------------------------------------------------
- * 最后更新时间：20261105 17:08
- * 本次修改：ALTER BY 20261105 17:08 SHIQINGFENG.EX 修正明细校验客商金额汇总。
- * 上次修改：ALTER BY 20261102 20:30 SHIQINGFENG.EX 统一字段别名 AS 写法，CASE 按 WHEN/ELSE 同列、THEN 对齐 WHEN 末字母、条件续行 AND 对齐 WHEN 末字母分行，并对齐行尾注释列，未修改业务逻辑。
+ * 最后更新时间：20261228 16:11
+ * 本次修改：ALTER BY 20261228 16:11 ZHOUHONG.EX 2.0坏账校验科目改按ME_AGE_FLAG映射后与1.0科目匹配。
+ * 上次修改：ALTER BY 20261105 17:08 SHIQINGFENG.EX 修正明细校验客商金额汇总。
  *
  * 查询名称  ：坏账计提结果表-明细校验表
  * 源表      ：TGK_FIMA_DEV.AW_MR9_ARPM02_000001、TGK_GB_HISENSE.ZTAB_AG_TF_OC。
  *
  * 修改历史：
+ *   ALTER BY 20261228 16:11 ZHOUHONG.EX 2.0坏账校验科目改按ME_AGE_FLAG映射后与1.0科目匹配。
  *   ALTER BY 20261105 17:08 SHIQINGFENG.EX 修正明细校验客商金额汇总。
  *   ALTER BY 20261102 20:30 SHIQINGFENG.EX 统一字段别名 AS 写法，CASE 按 WHEN/ELSE 同列、THEN 对齐 WHEN 末字母、条件续行 AND 对齐 WHEN 末字母分行，并对齐行尾注释列，未修改业务逻辑。
  *   ALTER BY 20261102 18:56 SHIQINGFENG.EX 按 SQL 编码规范统一右对齐：FROM/JOIN 组关键字右端对齐（CROSS JOIN 顶格）、OR/ON 右对齐、WHERE 嵌套条件分层、CASE 表达式 WHEN/THEN/ELSE/END 分行，未修改业务逻辑。
@@ -41,11 +42,16 @@ ITM AS (
 ),
 /* 2.0按公司、客商和科目汇总，避免相同金额的不同明细被折叠。 */
 /* ALTER BY 20261105 17:08 SHIQINGFENG.EX 修正明细校验客商金额汇总。 */
+/* ALTER BY 20261228 16:11 ZHOUHONG.EX 2.0科目改按ME_AGE_FLAG映射（AR/OR/CA对应应收/其他应收/合同资产）后与1.0匹配 */
 T20_BASE AS (
     SELECT A.COD_AZIENDA AS COMPANY_CODE
          , NVL(LTRIM(A.CUST_HEAD_CODE, '0'), '(NO_CUST)') AS CUST_CODE
          , MAX(A.CUST_HEAD_NAME) AS CUST_NAME
-         , A.COD_CONTO
+         , CASE
+               WHEN A.ME_AGE_FLAG = 'AR' THEN '1122000000'
+               WHEN A.ME_AGE_FLAG = 'OR' THEN '122101F'
+               WHEN A.ME_AGE_FLAG = 'CA' THEN '1460000000'
+           END AS COD_CONTO
          , SUM(A.BD_0_AMT) AS BD_0_AMT
       FROM AW_MR9_ARPM02_000001 A
      WHERE A.COD_SCENARIO = ${$Scenario.code}
@@ -55,7 +61,11 @@ T20_BASE AS (
        AND A.ME_AGE_FLAG IN ('AR', 'OR', 'CA')
      GROUP BY A.COD_AZIENDA
             , NVL(LTRIM(A.CUST_HEAD_CODE, '0'), '(NO_CUST)')
-            , A.COD_CONTO
+            , CASE
+                  WHEN A.ME_AGE_FLAG = 'AR' THEN '1122000000'
+                  WHEN A.ME_AGE_FLAG = 'OR' THEN '122101F'
+                  WHEN A.ME_AGE_FLAG = 'CA' THEN '1460000000'
+              END
 ),
 /* 1.0按公司、客商和科目汇总，与2.0保持相同校验粒度。 */
 /* ALTER BY 20261105 17:08 SHIQINGFENG.EX 修正明细校验客商金额汇总。 */

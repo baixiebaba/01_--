@@ -1,14 +1,15 @@
 /*******************************************************************************
  *                                  查询说明
  *-----------------------------------------------------------------------------
- * 最后更新时间：20261106 14:55
- * 本次修改：ALTER BY 20261106 14:55 SHIQINGFENG.EX 排除2.0与1.0金额全为0的维度组合行，与明细校验表口径一致。
- * 上次修改：ALTER BY 20261102 17:36 SHIQINGFENG.EX 按规范补查询说明文件头（查询名称+源表），未修改业务主体。
+ * 最后更新时间：20261228 16:11
+ * 本次修改：ALTER BY 20261228 16:11 ZHOUHONG.EX 2.0坏账校验科目改按ME_AGE_FLAG映射后与1.0科目匹配。
+ * 上次修改：ALTER BY 20261106 14:55 SHIQINGFENG.EX 排除2.0与1.0金额全为0的维度组合行，与明细校验表口径一致。
  *
  * 查询名称  ：坏账计提结果表-总校验表
  * 源表      ：TGK_FIMA_DEV.AW_MR9_ARPM02_000001、TGK_GB_HISENSE.ZTAB_AG_TF_OC。
  *
  * 修改历史：
+ *   ALTER BY 20261228 16:11 ZHOUHONG.EX 2.0坏账校验科目改按ME_AGE_FLAG映射后与1.0科目匹配。
  *   ALTER BY 20261106 14:55 SHIQINGFENG.EX 排除2.0与1.0金额全为0的维度组合行，与明细校验表口径一致。
  *   ALTER BY 20261102 17:36 SHIQINGFENG.EX 按规范补查询说明文件头（查询名称+源表），未修改业务主体。
  *   2026-03-12  在T20/T10内部以ITM三科目FULL JOIN补齐缺失科目（原版本记录）。
@@ -38,9 +39,14 @@ ITM AS (
       FROM DUAL
 ),
 /* 2.0原始业务范围内的公司键，作为ITM三科目补齐的最小键集合 */
+/* ALTER BY 20261228 16:11 ZHOUHONG.EX 2.0科目改按ME_AGE_FLAG映射（AR/OR/CA对应应收/其他应收/合同资产）后与1.0匹配 */
 T20_BASE AS (
     SELECT A.COD_AZIENDA AS COMPANY_CODE  /* 公司 */
-         , A.COD_CONTO
+         , CASE
+               WHEN A.ME_AGE_FLAG = 'AR' THEN '1122000000'
+               WHEN A.ME_AGE_FLAG = 'OR' THEN '122101F'
+               WHEN A.ME_AGE_FLAG = 'CA' THEN '1460000000'
+           END AS COD_CONTO
          , A.BD_0_AMT
       FROM AW_MR9_ARPM02_000001 A
      WHERE A.COD_SCENARIO = ${$Scenario.code}
