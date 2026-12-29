@@ -7,9 +7,9 @@
     /*******************************************************************************
     *                              存储过程说明
     *-----------------------------------------------------------------------------
-    * 最后更新时间：20261228 11:00
-    * 本次修改：ALTER BY 20261228 11:00 SHIQINGFENG.EX 末尾新增分公司口径ZAMOUNT_L2数据插入（限定分公司公司范围，带出取数标识）。
-    * 上次修改：ALTER BY 20261221 17:31 ZHOUHONG.EX 补改 RESULT_FACT 的 R.* 为显式字段，逻辑不变。
+    * 最后更新时间：20261229 14:10
+    * 本次修改：ALTER BY 20261229 14:10 SHIQINGFENG.EX 修正ZZT003_ADJ净额调整在调整后含税/不含税金额中未按同一价税口径计算的问题。
+    * 上次修改：ALTER BY 20261228 11:00 SHIQINGFENG.EX 末尾新增分公司口径ZAMOUNT_L2数据插入（限定分公司公司范围，带出取数标识）。
     *
     * 过程名称  ：CPM_SP_M2M_ARP_AG_M
     * 功能描述  ：ARPM01往来账龄计算底稿平铺为ARPM02账龄结果表
@@ -17,6 +17,7 @@
     * 目标表    ：AW_MR9_ARPM02_000001
     *
     * 修改历史：
+    *   ALTER BY 20261229 14:10 SHIQINGFENG.EX 修正ZZT003_ADJ净额调整在调整后含税/不含税金额中未按同一价税口径计算的问题。
     *   ALTER BY 20261228 11:00 SHIQINGFENG.EX 末尾新增分公司口径ZAMOUNT_L2数据插入（限定分公司公司范围，带出取数标识）。
     *   ALTER BY 20261221 17:31 ZHOUHONG.EX 补改 RESULT_FACT 的 R.* 为显式字段，逻辑不变。
     *   ALTER BY 20261221 16:55 ZHOUHONG.EX SELECT * 改为显式字段，逻辑不变。
@@ -977,6 +978,23 @@
                       ELSE 0
                   END) AS ORG_BCY_15_AMT
           , SUM(CASE WHEN (S.SRC_DETAIL LIKE 'ORG%' OR S.SRC_DETAIL = 'ZZT003_ADJ') THEN S.CALC_BCY_15_AMT ELSE 0 END) AS CALC_BCY_15_AMT
+          /* ALTER BY 20261229 14:10 SHIQINGFENG.EX 拆出ZZT003_ADJ调整额：该类调整按不含税净额录入，调整后含税/不含税口径需单独处理。 */
+          , SUM(CASE WHEN S.SRC_DETAIL = 'ZZT003_ADJ' THEN S.BCY_0_AMT ELSE 0 END) AS ADJ_BCY_0_AMT
+          , SUM(CASE WHEN S.SRC_DETAIL = 'ZZT003_ADJ' THEN S.BCY_1_AMT ELSE 0 END) AS ADJ_BCY_1_AMT
+          , SUM(CASE WHEN S.SRC_DETAIL = 'ZZT003_ADJ' THEN S.BCY_2_AMT ELSE 0 END) AS ADJ_BCY_2_AMT
+          , SUM(CASE WHEN S.SRC_DETAIL = 'ZZT003_ADJ' THEN S.BCY_3_AMT ELSE 0 END) AS ADJ_BCY_3_AMT
+          , SUM(CASE WHEN S.SRC_DETAIL = 'ZZT003_ADJ' THEN S.BCY_4_AMT ELSE 0 END) AS ADJ_BCY_4_AMT
+          , SUM(CASE WHEN S.SRC_DETAIL = 'ZZT003_ADJ' THEN S.BCY_5_AMT ELSE 0 END) AS ADJ_BCY_5_AMT
+          , SUM(CASE WHEN S.SRC_DETAIL = 'ZZT003_ADJ' THEN S.BCY_6_AMT ELSE 0 END) AS ADJ_BCY_6_AMT
+          , SUM(CASE WHEN S.SRC_DETAIL = 'ZZT003_ADJ' THEN S.BCY_7_AMT ELSE 0 END) AS ADJ_BCY_7_AMT
+          , SUM(CASE WHEN S.SRC_DETAIL = 'ZZT003_ADJ' THEN S.BCY_8_AMT ELSE 0 END) AS ADJ_BCY_8_AMT
+          , SUM(CASE WHEN S.SRC_DETAIL = 'ZZT003_ADJ' THEN S.BCY_9_AMT ELSE 0 END) AS ADJ_BCY_9_AMT
+          , SUM(CASE WHEN S.SRC_DETAIL = 'ZZT003_ADJ' THEN S.BCY_10_AMT ELSE 0 END) AS ADJ_BCY_10_AMT
+          , SUM(CASE WHEN S.SRC_DETAIL = 'ZZT003_ADJ' THEN S.BCY_11_AMT ELSE 0 END) AS ADJ_BCY_11_AMT
+          , SUM(CASE WHEN S.SRC_DETAIL = 'ZZT003_ADJ' THEN S.BCY_12_AMT ELSE 0 END) AS ADJ_BCY_12_AMT
+          , SUM(CASE WHEN S.SRC_DETAIL = 'ZZT003_ADJ' THEN S.BCY_13_AMT ELSE 0 END) AS ADJ_BCY_13_AMT
+          , SUM(CASE WHEN S.SRC_DETAIL = 'ZZT003_ADJ' THEN S.BCY_14_AMT ELSE 0 END) AS ADJ_BCY_14_AMT
+          , SUM(CASE WHEN S.SRC_DETAIL = 'ZZT003_ADJ' THEN S.BCY_15_AMT ELSE 0 END) AS ADJ_BCY_15_AMT
           , SUM(CASE WHEN (S.SRC_DETAIL LIKE 'ORG%' OR S.SRC_DETAIL = 'ZZT003_ADJ') THEN S.QCY_0_AMT ELSE 0 END) AS ORG_QCY_0_AMT
           , SUM(CASE WHEN (S.SRC_DETAIL LIKE 'ORG%' OR S.SRC_DETAIL = 'ZZT003_ADJ') THEN S.QCY_1_AMT ELSE 0 END) AS ORG_QCY_1_AMT
           , SUM(CASE WHEN (S.SRC_DETAIL LIKE 'ORG%' OR S.SRC_DETAIL = 'ZZT003_ADJ') THEN S.QCY_2_AMT ELSE 0 END) AS ORG_QCY_2_AMT
@@ -1307,6 +1325,23 @@
           , A.CALC_BCY_14_AMT
           , A.ORG_BCY_15_AMT
           , A.CALC_BCY_15_AMT
+          /* ALTER BY 20261229 14:10 SHIQINGFENG.EX 带出ZZT003_ADJ净额调整，供调整后含税/不含税口径计算。 */
+          , A.ADJ_BCY_0_AMT
+          , A.ADJ_BCY_1_AMT
+          , A.ADJ_BCY_2_AMT
+          , A.ADJ_BCY_3_AMT
+          , A.ADJ_BCY_4_AMT
+          , A.ADJ_BCY_5_AMT
+          , A.ADJ_BCY_6_AMT
+          , A.ADJ_BCY_7_AMT
+          , A.ADJ_BCY_8_AMT
+          , A.ADJ_BCY_9_AMT
+          , A.ADJ_BCY_10_AMT
+          , A.ADJ_BCY_11_AMT
+          , A.ADJ_BCY_12_AMT
+          , A.ADJ_BCY_13_AMT
+          , A.ADJ_BCY_14_AMT
+          , A.ADJ_BCY_15_AMT
           , A.ORG_QCY_0_AMT
           , A.ORG_QCY_1_AMT
           , A.ORG_QCY_2_AMT
@@ -1602,6 +1637,23 @@
           , NVL(A.CALC_BCY_13_AMT, 0) AS CALC_BCY_13_AMT
           , NVL(A.CALC_BCY_14_AMT, 0) AS CALC_BCY_14_AMT
           , NVL(A.CALC_BCY_15_AMT, 0) AS CALC_BCY_15_AMT
+          /* ALTER BY 20261229 14:10 SHIQINGFENG.EX 带出ZZT003_ADJ净额调整，供调整后含税/不含税口径计算。 */
+          , NVL(A.ADJ_BCY_0_AMT, 0) AS ADJ_BCY_0_AMT
+          , NVL(A.ADJ_BCY_1_AMT, 0) AS ADJ_BCY_1_AMT
+          , NVL(A.ADJ_BCY_2_AMT, 0) AS ADJ_BCY_2_AMT
+          , NVL(A.ADJ_BCY_3_AMT, 0) AS ADJ_BCY_3_AMT
+          , NVL(A.ADJ_BCY_4_AMT, 0) AS ADJ_BCY_4_AMT
+          , NVL(A.ADJ_BCY_5_AMT, 0) AS ADJ_BCY_5_AMT
+          , NVL(A.ADJ_BCY_6_AMT, 0) AS ADJ_BCY_6_AMT
+          , NVL(A.ADJ_BCY_7_AMT, 0) AS ADJ_BCY_7_AMT
+          , NVL(A.ADJ_BCY_8_AMT, 0) AS ADJ_BCY_8_AMT
+          , NVL(A.ADJ_BCY_9_AMT, 0) AS ADJ_BCY_9_AMT
+          , NVL(A.ADJ_BCY_10_AMT, 0) AS ADJ_BCY_10_AMT
+          , NVL(A.ADJ_BCY_11_AMT, 0) AS ADJ_BCY_11_AMT
+          , NVL(A.ADJ_BCY_12_AMT, 0) AS ADJ_BCY_12_AMT
+          , NVL(A.ADJ_BCY_13_AMT, 0) AS ADJ_BCY_13_AMT
+          , NVL(A.ADJ_BCY_14_AMT, 0) AS ADJ_BCY_14_AMT
+          , NVL(A.ADJ_BCY_15_AMT, 0) AS ADJ_BCY_15_AMT
           , NVL(A.ORG_QCY_0_AMT, 0) AS ORG_QCY_0_AMT
           , NVL(A.ORG_QCY_1_AMT, 0) AS ORG_QCY_1_AMT
           , NVL(A.ORG_QCY_2_AMT, 0) AS ORG_QCY_2_AMT
@@ -1839,70 +1891,104 @@
           , R.SHP_NINV_AMT
           , R.RET_NTRF_AMT
           
+          /* ALTER BY 20261229 14:10 SHIQINGFENG.EX ZZT003_ADJ按不含税净额录入，含税口径在含税原值上补加其税额。 */
           , CASE WHEN R.LE_AGE_FLAG = 'CL' AND R.IS_REC_LG = 'N'
                       THEN R.ORG_BCY_1_AMT * (1 + NVL(R.TAX_RATE, 0))
+                        + R.SHP_NINV_AMT + R.RET_NTRF_AMT
+                  WHEN R.LE_AGE_FLAG = 'CL' AND R.IS_REC_LG = 'Y'
+                      THEN R.ORG_BCY_1_AMT + NVL(R.ADJ_BCY_1_AMT, 0) * NVL(R.TAX_RATE, 0)
                         + R.SHP_NINV_AMT + R.RET_NTRF_AMT
                   ELSE R.ORG_BCY_1_AMT + R.SHP_NINV_AMT + R.RET_NTRF_AMT
               END AS BCY_ADJ_INCL_1_AMT
           , CASE WHEN R.LE_AGE_FLAG = 'CL' AND R.IS_REC_LG = 'N'
                       THEN R.ORG_BCY_2_AMT * (1 + NVL(R.TAX_RATE, 0))
+                  WHEN R.LE_AGE_FLAG = 'CL' AND R.IS_REC_LG = 'Y'
+                      THEN R.ORG_BCY_2_AMT + NVL(R.ADJ_BCY_2_AMT, 0) * NVL(R.TAX_RATE, 0)
                   ELSE R.ORG_BCY_2_AMT
               END AS BCY_ADJ_INCL_2_AMT
           , CASE WHEN R.LE_AGE_FLAG = 'CL' AND R.IS_REC_LG = 'N'
                       THEN R.ORG_BCY_3_AMT * (1 + NVL(R.TAX_RATE, 0))
+                  WHEN R.LE_AGE_FLAG = 'CL' AND R.IS_REC_LG = 'Y'
+                      THEN R.ORG_BCY_3_AMT + NVL(R.ADJ_BCY_3_AMT, 0) * NVL(R.TAX_RATE, 0)
                   ELSE R.ORG_BCY_3_AMT
               END AS BCY_ADJ_INCL_3_AMT
           , CASE WHEN R.LE_AGE_FLAG = 'CL' AND R.IS_REC_LG = 'N'
                       THEN R.ORG_BCY_4_AMT * (1 + NVL(R.TAX_RATE, 0))
+                  WHEN R.LE_AGE_FLAG = 'CL' AND R.IS_REC_LG = 'Y'
+                      THEN R.ORG_BCY_4_AMT + NVL(R.ADJ_BCY_4_AMT, 0) * NVL(R.TAX_RATE, 0)
                   ELSE R.ORG_BCY_4_AMT
               END AS BCY_ADJ_INCL_4_AMT
           , CASE WHEN R.LE_AGE_FLAG = 'CL' AND R.IS_REC_LG = 'N'
                       THEN R.ORG_BCY_5_AMT * (1 + NVL(R.TAX_RATE, 0))
+                  WHEN R.LE_AGE_FLAG = 'CL' AND R.IS_REC_LG = 'Y'
+                      THEN R.ORG_BCY_5_AMT + NVL(R.ADJ_BCY_5_AMT, 0) * NVL(R.TAX_RATE, 0)
                   ELSE R.ORG_BCY_5_AMT
               END AS BCY_ADJ_INCL_5_AMT
           , CASE WHEN R.LE_AGE_FLAG = 'CL' AND R.IS_REC_LG = 'N'
                       THEN R.ORG_BCY_6_AMT * (1 + NVL(R.TAX_RATE, 0))
+                  WHEN R.LE_AGE_FLAG = 'CL' AND R.IS_REC_LG = 'Y'
+                      THEN R.ORG_BCY_6_AMT + NVL(R.ADJ_BCY_6_AMT, 0) * NVL(R.TAX_RATE, 0)
                   ELSE R.ORG_BCY_6_AMT
               END AS BCY_ADJ_INCL_6_AMT
           , CASE WHEN R.LE_AGE_FLAG = 'CL' AND R.IS_REC_LG = 'N'
                       THEN R.ORG_BCY_7_AMT * (1 + NVL(R.TAX_RATE, 0))
+                  WHEN R.LE_AGE_FLAG = 'CL' AND R.IS_REC_LG = 'Y'
+                      THEN R.ORG_BCY_7_AMT + NVL(R.ADJ_BCY_7_AMT, 0) * NVL(R.TAX_RATE, 0)
                   ELSE R.ORG_BCY_7_AMT
               END AS BCY_ADJ_INCL_7_AMT
           , CASE WHEN R.LE_AGE_FLAG = 'CL' AND R.IS_REC_LG = 'N'
                       THEN R.ORG_BCY_8_AMT * (1 + NVL(R.TAX_RATE, 0))
+                  WHEN R.LE_AGE_FLAG = 'CL' AND R.IS_REC_LG = 'Y'
+                      THEN R.ORG_BCY_8_AMT + NVL(R.ADJ_BCY_8_AMT, 0) * NVL(R.TAX_RATE, 0)
                   ELSE R.ORG_BCY_8_AMT
               END AS BCY_ADJ_INCL_8_AMT
           , CASE WHEN R.LE_AGE_FLAG = 'CL' AND R.IS_REC_LG = 'N'
                       THEN R.ORG_BCY_9_AMT * (1 + NVL(R.TAX_RATE, 0))
+                  WHEN R.LE_AGE_FLAG = 'CL' AND R.IS_REC_LG = 'Y'
+                      THEN R.ORG_BCY_9_AMT + NVL(R.ADJ_BCY_9_AMT, 0) * NVL(R.TAX_RATE, 0)
                   ELSE R.ORG_BCY_9_AMT
               END AS BCY_ADJ_INCL_9_AMT
           , CASE WHEN R.LE_AGE_FLAG = 'CL' AND R.IS_REC_LG = 'N'
                       THEN R.ORG_BCY_10_AMT * (1 + NVL(R.TAX_RATE, 0))
+                  WHEN R.LE_AGE_FLAG = 'CL' AND R.IS_REC_LG = 'Y'
+                      THEN R.ORG_BCY_10_AMT + NVL(R.ADJ_BCY_10_AMT, 0) * NVL(R.TAX_RATE, 0)
                   ELSE R.ORG_BCY_10_AMT
               END AS BCY_ADJ_INCL_10_AMT
           , CASE WHEN R.LE_AGE_FLAG = 'CL' AND R.IS_REC_LG = 'N'
                       THEN R.ORG_BCY_11_AMT * (1 + NVL(R.TAX_RATE, 0))
+                  WHEN R.LE_AGE_FLAG = 'CL' AND R.IS_REC_LG = 'Y'
+                      THEN R.ORG_BCY_11_AMT + NVL(R.ADJ_BCY_11_AMT, 0) * NVL(R.TAX_RATE, 0)
                   ELSE R.ORG_BCY_11_AMT
               END AS BCY_ADJ_INCL_11_AMT
           , CASE WHEN R.LE_AGE_FLAG = 'CL' AND R.IS_REC_LG = 'N'
                       THEN R.ORG_BCY_12_AMT * (1 + NVL(R.TAX_RATE, 0))
+                  WHEN R.LE_AGE_FLAG = 'CL' AND R.IS_REC_LG = 'Y'
+                      THEN R.ORG_BCY_12_AMT + NVL(R.ADJ_BCY_12_AMT, 0) * NVL(R.TAX_RATE, 0)
                   ELSE R.ORG_BCY_12_AMT
               END AS BCY_ADJ_INCL_12_AMT
           , CASE WHEN R.LE_AGE_FLAG = 'CL' AND R.IS_REC_LG = 'N'
                       THEN R.ORG_BCY_13_AMT * (1 + NVL(R.TAX_RATE, 0))
+                  WHEN R.LE_AGE_FLAG = 'CL' AND R.IS_REC_LG = 'Y'
+                      THEN R.ORG_BCY_13_AMT + NVL(R.ADJ_BCY_13_AMT, 0) * NVL(R.TAX_RATE, 0)
                   ELSE R.ORG_BCY_13_AMT
               END AS BCY_ADJ_INCL_13_AMT
           , CASE WHEN R.LE_AGE_FLAG = 'CL' AND R.IS_REC_LG = 'N'
                       THEN R.ORG_BCY_14_AMT * (1 + NVL(R.TAX_RATE, 0))
+                  WHEN R.LE_AGE_FLAG = 'CL' AND R.IS_REC_LG = 'Y'
+                      THEN R.ORG_BCY_14_AMT + NVL(R.ADJ_BCY_14_AMT, 0) * NVL(R.TAX_RATE, 0)
                   ELSE R.ORG_BCY_14_AMT
               END AS BCY_ADJ_INCL_14_AMT
           , CASE WHEN R.LE_AGE_FLAG = 'CL' AND R.IS_REC_LG = 'N'
                       THEN R.ORG_BCY_15_AMT * (1 + NVL(R.TAX_RATE, 0))
+                  WHEN R.LE_AGE_FLAG = 'CL' AND R.IS_REC_LG = 'Y'
+                      THEN R.ORG_BCY_15_AMT + NVL(R.ADJ_BCY_15_AMT, 0) * NVL(R.TAX_RATE, 0)
                   ELSE R.ORG_BCY_15_AMT
               END AS BCY_ADJ_INCL_15_AMT
+          /* ALTER BY 20261229 14:10 SHIQINGFENG.EX ZZT003_ADJ按不含税净额录入，不含税口径先剔除调整再除税、最后按净额加回。 */
           , CASE
                 WHEN R.ME_AGE_FLAG = 'CL' AND R.IS_REC_ME = 'Y'
-                  THEN R.ORG_BCY_0_AMT / NULLIF(1 + NVL(R.TAX_RATE, 0), 0)
+                  THEN (R.ORG_BCY_0_AMT - NVL(R.ADJ_BCY_0_AMT, 0)) / NULLIF(1 + NVL(R.TAX_RATE, 0), 0)
+                      + NVL(R.ADJ_BCY_0_AMT, 0)
                       + R.SHP_NINV_AMT + R.RET_NTRF_AMT
                 WHEN R.ME_AGE_FLAG = 'CL' AND R.IS_REC_ME = 'N'
                   THEN R.ORG_BCY_0_AMT
