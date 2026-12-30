@@ -4,8 +4,8 @@ CREATE OR REPLACE PROCEDURE CPM_SP_BSGF_M(P_SCENARIO   IN VARCHAR2,
                                           SESSION_USER IN VARCHAR2) 
 AS 
 /*************************************************** 
-最后更新时间：20261219 16:45 YANHENG.EX 
-上一版本：20261217 18：22   更新人：YANHENG.EX 
+最后更新时间：20261230 16:44 更新人：SHIQINGFENG.EX 
+上一版本：20261219 16:45   更新人：YANHENG.EX 
 名    称：CPM_SP_BSGF_M 
 用    途：日立管法差成本还原（DWD 明细 -> 中间表 -> 21 表冲销还原） 
 源    表：DWD_FI_MR_REV_ADD_MI（第1步）、AW_MR9_REVM05_000001 本期原行 + ZTAB_BSGF_CALC（第2步） 
@@ -25,6 +25,7 @@ AS
              有效期覆盖当前年月）。锁定判断（ZAW_D2M_LOCK）测试环境先注释掉，上生产前放开； 
              1740 不在会话公司范围内则整段跳过。 
 版本信息： 
+  ALTER BY 20261230 16:44 SHIQINGFENG.EX  REV005（插入日立管法差还原中间表）分组取收入成本计算毛利率时，业务管理单元匹配字段调整
   20261219 YANHENG.EX  按 20261219 逻辑文档修改： 
                ① 公司取数过滤-收入成本模块拆分（Sheet1） 
                ② 来源列取值调整（Sheet1） 
@@ -275,7 +276,9 @@ COMMIT;
                            FROM TGK_FIMA_HISENSE.AW_RUL_CTPLBU_000001 
                           WHERE V_YEARMONTH BETWEEN NVL(VALID_FR, '000000') AND NVL(VALID_TO, '999999') 
                           GROUP BY CUSTOMER_MODEL) CT2 
-                ON CT2.CUSTOMER_MODEL = R.CUSTOMER_MODEL 
+                /* ALTER BY 20261230 16:44 SHIQINGFENG.EX  REV005（插入日立管法差还原中间表）分组取收入成本计算毛利率时，业务管理单元匹配字段调整*/
+                ON CT2.CUSTOMER_MODEL = R.SALE_MODEL_CODE
+                --ON CT2.CUSTOMER_MODEL = R.CUSTOMER_MODEL 
              WHERE R.COD_AZIENDA  IN (SELECT ELEM FROM TGK_FIMA_HISENSE.V_REF_AZIENDA WHERE NODE = '050') 
                AND R.COD_DEST3 IN (SELECT ELEM FROM TGK_FIMA_HISENSE.V_REF_DEST3 WHERE NODE = 'HW') 
                -- 20261219YH修改：毛利率取数来源限制（SRC_DETAIL 仅 GSMS_RL / GB_ZXSLR） 
