@@ -1,14 +1,15 @@
 /*******************************************************************************
  *                                  查询说明
  *-----------------------------------------------------------------------------
- * 最后更新时间：20261229 11:08
- * 本次修改：ALTER BY 20261229 11:08 ZHOUHONG.EX 收入过滤相关子查询改为左连接去重集合，避免逐行执行子查询以提升查询效率。
- * 上次修改：ALTER BY 20261210 19:35 SHIQINGFENG.EX 事业部校验改为保留收入行：匹配不到事业部时该列为空，不再剔除行。
+ * 最后更新时间：20261230 15:56
+ * 本次修改：ALTER BY 20261230 15:56 SHIQINGFENG.EX 同步TOV：收入对方公司改按客商映射表CP_COMPANY_CODE重新映射。
+ * 上次修改：ALTER BY 20261229 11:08 ZHOUHONG.EX 收入过滤相关子查询改为左连接去重集合，避免逐行执行子查询以提升查询效率。
  *
  * 查询名称  ：应收周转收入明细表-收入过程数据检查
  * 源表      ：AW_MR9_REVM05_000001、TGK_FIMA_HISENSE.AW_RUL_COSMAP_000001、TGK_FIMA_HISENSE.AW_RUL_PCRMAP_000001、TGK_FIMA_HISENSE.AW_RUL_ATSMAP_000001、TGK_FIMA_HISENSE.V_REF_CATEGORIA、TGK_FIMA_HISENSE.AW_RUL_ARPCUS_000001、TGK_FIMA_HISENSE.AW_RUL_ARPPRC_000001、TGK_FIMA_HISENSE.DIM_RULE_FI_MR_AR_PROFIT_MAPPING 等，详见正文。
  *
  * 修改历史：
+ *   ALTER BY 20261230 15:56 SHIQINGFENG.EX 同步TOV：收入对方公司改按客商映射表CP_COMPANY_CODE重新映射。
  *   ALTER BY 20261229 11:08 ZHOUHONG.EX 收入过滤相关子查询改为左连接去重集合，避免逐行执行子查询以提升查询效率。
  *   ALTER BY 20261210 19:35 SHIQINGFENG.EX 事业部校验改为保留收入行：匹配不到事业部时该列为空，不再剔除行。
  *   ALTER BY 20261210 18:30 SHIQINGFENG.EX 增加映射后周转利润中心的事业部校验：收入所属事业部必须包含该利润中心，与TOV的MAPPED_FACT口径一致。
@@ -275,6 +276,19 @@ CUST_BRANCH_MAP AS (
      GROUP BY TRIM(S.COD_AZIENDA)
             , NULLIF(LTRIM(TRIM(A.CUST_BRANCH_CODE), '0'), '')
 ),
+/* 客商对方公司映射：按公司SAP版本号+客商取CP_COMPANY_CODE，不再优先CP_COMPANY_CODE_MR。 */
+CUST_CTP_MAP AS (
+    /* ALTER BY 20261230 15:56 SHIQINGFENG.EX 同步TOV：收入对方公司改按客商映射表CP_COMPANY_CODE重新映射。 */
+    SELECT TRIM(SYSTEM_SRC) AS SYSTEM_SRC
+         , NULLIF(LTRIM(TRIM(CUST_CODE), '0'), '') AS CUST_CODE
+         , MAX(NULLIF(TRIM(CP_COMPANY_CODE), '')) AS CP_COMPANY_CODE
+      FROM TGK_FIMA_HISENSE.DIM_RULE_FI_MR_CUST2CTP_MAPPING
+     WHERE TRIM(CUST_TYPE_CODE) = 'C'
+       AND NVL(VALID_FR, '202401') <= SUBSTR(${$Scenario.code}, 1, 4) || LPAD(${$Period.code}, 2, '0')
+       AND NVL(VALID_TO, '999999') >= SUBSTR(${$Scenario.code}, 1, 4) || LPAD(${$Period.code}, 2, '0')
+     GROUP BY TRIM(SYSTEM_SRC)
+            , NULLIF(LTRIM(TRIM(CUST_CODE), '0'), '')
+),
 /* ALTER BY 20261204 14:50 SHIQINGFENG.EX 【来源切换】收入金额改由合并收入口径直接带出，不再重算、不做汇率折算。 */
 /* ALTER BY 20261204 14:50 SHIQINGFENG.EX 【来源切换】主户映射改在汇总之后执行，避免映射表与收入明细同层关联。 */
 /* 收入主户：按公司+收入客户编码（分户）取主户编码与名称。 */
@@ -285,11 +299,18 @@ REVENUE_CUST AS (
          , R.COD_BG
          , TRIM(R.CUST_CODE) AS CUST_CODE
          , R.CUST_NAME
-         , R.COD_AZI_CTP
+         /* ALTER BY 20261230 15:56 SHIQINGFENG.EX 【对方公司】按客商映射表取CP_COMPANY_CODE，未命中保留原值。 */
+         , NVL(CTP.CP_COMPANY_CODE, R.COD_AZI_CTP) AS COD_AZI_CTP
          , R.COD_DEST2
          , R.MATERIAL_GROUP_CODE
          , R.REV_AMT
       FROM REVENUE_M05 R
+      /* ALTER BY 20261230 15:56 SHIQINGFENG.EX 【对方公司】按公司SAP版本号+客商关联映射表，系统号取自公司主数据。 */
+      LEFT JOIN TGK_FIMA_HISENSE.AZIENDA Z
+        ON Z.COD_AZIENDA = TRIM(R.COD_AZIENDA)
+      LEFT JOIN CUST_CTP_MAP CTP
+        ON CTP.SYSTEM_SRC = 'S' || NULLIF(TRIM(Z.CITTA_LEGALE), '')
+       AND CTP.CUST_CODE = NULLIF(LTRIM(TRIM(R.CUST_CODE), '0'), '')
 ),
 /* 收入利润中心映射：ARPPRC公司级 > ARPPRC利润中心级 > DIM_RULE物料组(batch6) > 原值。 */
 REVENUE_PC AS (
