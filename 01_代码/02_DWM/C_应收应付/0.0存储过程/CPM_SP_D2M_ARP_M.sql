@@ -7,9 +7,9 @@ CREATE OR REPLACE PROCEDURE CPM_SP_D2M_ARP_M(
   /*******************************************************************************
    *                              存储过程说明
    *-----------------------------------------------------------------------------
-   * 最后更新时间：20261224 18:15
-   * 本次修改：ALTER BY 20261224 18:15 ZHOUHONG.EX 其他应收款利润中心按新旧利润中心映射表BATCH_ID=4转换。
-   * 上次修改：ALTER BY 20261223 18:18 ZHOUHONG.EX 雅士高6530本公司节点HQ固定1001计入集团内部，对方侧不享受特例。
+   * 最后更新时间：20261230 10:35
+   * 本次修改：ALTER BY 20261230 10:35 SHIQINGFENG.EX 各INSERT层维度（D_CHANNEL、D_CHANNEL_BU、D_CC_CUSTGRP、D_ONOFFLINE、COD_DEST2、COD_DEST3、D_SALE_DEPT）为空统一置ZZZZ。
+   * 上次修改：ALTER BY 20261224 18:15 ZHOUHONG.EX 其他应收款利润中心按新旧利润中心映射表BATCH_ID=4转换。
    *
    * 过程名称  ：CPM_SP_D2M_ARP_M
    * 功能描述  ：DWD->DWM往来账龄数据抽取
@@ -17,6 +17,7 @@ CREATE OR REPLACE PROCEDURE CPM_SP_D2M_ARP_M(
    * 目标表    ：AW_MR9_ARPM01_000001
    *
    * 修改历史：
+   *   ALTER BY 20261230 10:35 SHIQINGFENG.EX 各INSERT层维度（D_CHANNEL、D_CHANNEL_BU、D_CC_CUSTGRP、D_ONOFFLINE、COD_DEST2、COD_DEST3、D_SALE_DEPT）为空统一置ZZZZ。
    *   ALTER BY 20261224 18:15 ZHOUHONG.EX 其他应收款利润中心按新旧利润中心映射表BATCH_ID=4转换。
    *   ALTER BY 20261223 18:18 ZHOUHONG.EX 雅士高6530本公司节点HQ固定1001计入集团内部，对方侧不享受特例。
    *   ALTER BY 20261221 16:55 ZHOUHONG.EX SELECT * 改为显式字段，逻辑不变。
@@ -1029,13 +1030,14 @@ BEGIN
        , ME_AGE_FLAG
        , MB_AGE_FLAG
        , GRP_SCOPE
-       , D_CHANNEL
-       , D_CHANNEL_BU
-       , D_CC_CUSTGRP
-       , D_ONOFFLINE
-       , COD_DEST2
-       , COD_DEST3
-       , D_SALE_DEPT
+       /* ALTER BY 20261230 10:35 SHIQINGFENG.EX 维度兜底：为空统一置ZZZZ。 */
+       , NVL(D_CHANNEL, 'ZZZZ') AS D_CHANNEL
+       , NVL(D_CHANNEL_BU, 'ZZZZ') AS D_CHANNEL_BU
+       , NVL(D_CC_CUSTGRP, 'ZZZZ') AS D_CC_CUSTGRP
+       , NVL(D_ONOFFLINE, 'ZZZZ') AS D_ONOFFLINE
+       , NVL(COD_DEST2, 'ZZZZ') AS COD_DEST2
+       , NVL(COD_DEST3, 'ZZZZ') AS COD_DEST3
+       , NVL(D_SALE_DEPT, 'ZZZZ') AS D_SALE_DEPT
        , NATURE_L1_NAME
        , NATURE_L2_NAME
        , NATURE_L3_NAME
@@ -1191,13 +1193,14 @@ BEGIN
        , NULL AS ME_AGE_FLAG
        , NULL AS MB_AGE_FLAG
        , NULL AS GRP_SCOPE
-       , NULL AS D_CHANNEL
-       , NULL AS D_CHANNEL_BU
-       , NULL AS D_CC_CUSTGRP
-       , NULL AS D_ONOFFLINE
-       , A.COD_DEST2
-       , NULL AS COD_DEST3
-       , NULL AS D_SALE_DEPT
+       /* ALTER BY 20261230 10:35 SHIQINGFENG.EX 维度兜底：为空统一置ZZZZ。 */
+       , 'ZZZZ' AS D_CHANNEL
+       , 'ZZZZ' AS D_CHANNEL_BU
+       , 'ZZZZ' AS D_CC_CUSTGRP
+       , 'ZZZZ' AS D_ONOFFLINE
+       , NVL(A.COD_DEST2, 'ZZZZ') AS COD_DEST2
+       , 'ZZZZ' AS COD_DEST3
+       , 'ZZZZ' AS D_SALE_DEPT
        , NULL AS NATURE_L1_NAME
        , NULL AS NATURE_L2_NAME
        , NULL AS NATURE_L3_NAME
@@ -1928,14 +1931,15 @@ BEGIN
            WHEN '1124001000' THEN 'RF'
            WHEN '1531000000' THEN 'A10'
          END AS MB_AGE_FLAG
+       /* ALTER BY 20261230 10:35 SHIQINGFENG.EX 维度兜底：为空统一置ZZZZ。 */
        , A.GRP_SCOPE
-       , A.D_CHANNEL
-       , A.D_CHANNEL_BU
-       , A.D_CC_CUSTGRP
-       , A.D_ONOFFLINE
-       , A.COD_DEST2
-       , A.COD_DEST3
-       , A.D_SALE_DEPT
+       , NVL(A.D_CHANNEL, 'ZZZZ') AS D_CHANNEL
+       , NVL(A.D_CHANNEL_BU, 'ZZZZ') AS D_CHANNEL_BU
+       , NVL(A.D_CC_CUSTGRP, 'ZZZZ') AS D_CC_CUSTGRP
+       , NVL(A.D_ONOFFLINE, 'ZZZZ') AS D_ONOFFLINE
+       , NVL(A.COD_DEST2, 'ZZZZ') AS COD_DEST2
+       , NVL(A.COD_DEST3, 'ZZZZ') AS COD_DEST3
+       , NVL(A.D_SALE_DEPT, 'ZZZZ') AS D_SALE_DEPT
        , A.NATURE_L1_NAME AS NATURE_L1_NAME
        , A.NATURE_L2_NAME AS NATURE_L2_NAME
        , A.NATURE_L3_NAME AS NATURE_L3_NAME
