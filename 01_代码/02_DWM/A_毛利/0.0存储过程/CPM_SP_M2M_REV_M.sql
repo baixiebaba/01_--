@@ -5,10 +5,12 @@ CREATE OR REPLACE PROCEDURE CPM_SP_M2M_REV_M(
   SESSION_USER  IN VARCHAR2
 ) AS
 /******CPM_SP_M2M_REV_M - 合并收入成本表取数
-当前版本 ：   V7.4 ALTER BY 20261228 16:57 SHIQINGFENG.EX 
-上一版信息:   V7.3 ALTER BY 20261225 17:00 SONGYAOHUI.EX MGT202612230013 更新完成
+当前版本 ：   V7.6 ALTER BY 20261230 16:55 SONGYAOHUI.EX
+上一版信息:   V7.5 ALTER BY 20261229 09:51 XIAOYACHAO.EX
 
 最后修改时间:
+  V7.6 ALTER BY 20261230 16:55 SONGYAOHUI.EX 公司三级分类：2600/1632/2605/2080/2621 五家公司 202612 起取电商BU渠道细分映射的三级（客商物料补充步 D_CHANNEL 与 ecom_map 关联），业务分类 OPTY025/042/061/041/040/039 除外，与 D 表 PRESUM 一致
+  V7.5 ALTER BY 20261229 09:51 XIAOYACHAO.EX 物料组改取主数据 MATERIAL_GROUP_CODE（手工调整补充、客商物料补充、无销量未实现插入三处）；客商物料补充步营销模式改为四级匹配（售达方/客商+物料组、售达方/客商+利润中心映射物料组）
   V7.4 ALTER BY 20261228 16:57 SHIQINGFENG.EX ①REV005_STEP_6.0取消OPTY025对方公司置空；②REV005_STEP_2-2新增两部分取数并按业务分类/调整类型/公司落到不同调整类型
   V7.3 ALTER BY 20261225 17:00 SONGYAOHUI.EX MGT202612230013 取消0103利润中心限制
   V7.2 ALTER BY 20261224 09:40 FENGJIANFENG.EX 20261224FJF_ADD REV005_STEP_1 正式表INSERT新增D_STORE_TYPE字段透传（临时处理）
@@ -3901,8 +3903,8 @@ SELECT
            WHEN MARA.is_miniled_code = 'PC00013002' THEN '否'
            ELSE ''
        END, 'ZZZZ')                                    AS IS_MINILED_CODE,   -- 是否MiniLED
-  NVL(REPLACE(REPLACE(REPLACE(MARA.prod_line,'BP',''),'DS',''),'TA',''),
-      'ZZZZ')                                          AS MATERIAL_GROUP_CODE, -- 物料组
+  /* ALTER BY 20261229 09:51 XIAOYACHAO.EX 物料组改取主数据、营销模式改四级匹配 */
+  NVL(MARA.material_group_code, 'ZZZZ')               AS MATERIAL_GROUP_CODE, -- 物料组
   NVL(COALESCE(
         NULLIF(TRIM(MARA.zzprdmodel),    ''),
         NULLIF(TRIM(MARA.zfacmodel),     ''),
@@ -5179,19 +5181,11 @@ SELECT distinct CASE
                    aw.D_PRO_CLASS
                 END AS D_PRO_CLASS -- 产品小类编码
                ,
+                /* ALTER BY 20261229 09:51 XIAOYACHAO.EX 物料组改取主数据、营销模式改四级匹配 */
                 CASE
                   WHEN nvl(aw.MATERIAL_GROUP_CODE, '|') = '|' OR
                        aw.MATERIAL_GROUP_CODE = 'ZZZZ' THEN
-                   CASE
-                     WHEN AZ.SAP_VERSION IN ('S600', 'S900') THEN
-                      REPLACE(REPLACE(REPLACE(mara.prod_line, 'BP', ''),
-                                      'DS',
-                                      ''),
-                              'TA',
-                              '')
-                     ELSE
-                      LTRIM(mara.matkl, '0')
-                   END
+                   MARA.material_group_code
                   ELSE
                    aw.MATERIAL_GROUP_CODE --物料组编码
                 END AS MATERIAL_GROUP_CODE,
@@ -7540,6 +7534,33 @@ WHEN MATCHED THEN
 MERGE  INTO AW_MR9_REVM05_000001_TEMP T
 USING (
 
+/* ALTER BY 20261229 09:51 XIAOYACHAO.EX 物料组改取主数据、营销模式改四级匹配（营销模式口径同 D2M）：①售达方+物料组 ②客商+物料组 ③售达方+利润中心映射物料组 ④客商+利润中心映射物料组，命中即停，均未命中为 ZZZZ；
+   利润中心→物料组取 ODSS990_ZMDGT149，通用配置优先、公司配置兜底 */
+WITH
+MKT_MODE AS (  /* 客户营销模式：按 客商+公司+物料组 聚合到唯一键，只取本次公司范围 */
+  SELECT LTRIM(cust_code,'0') AS cust_code
+       , sale_org
+       , material_group_code
+       , MAX(market_mode_code) AS market_mode_code
+    FROM TGK_FIMA_HISENSE.DIM_CUSTOMER_TRADE_INFO_DD
+   WHERE sale_org IN (SELECT ELEM FROM SESSION_AZIENDA_LIST WHERE SESSION_ID = V_SESSION_ID)
+   GROUP BY LTRIM(cust_code,'0'), sale_org, material_group_code
+),
+PC_MATKL_ALL AS (  /* 利润中心→物料组：通用配置（公司为空） */
+  SELECT LTRIM(prctr,'0') AS prctr
+       , MAX(matkl) AS matkl
+    FROM TGK_FIMA_HISENSE.ODSS990_ZMDGT149
+   WHERE TRIM(bukrs) IS NULL
+   GROUP BY LTRIM(prctr,'0')
+),
+PC_MATKL_CO AS (  /* 利润中心→物料组：公司配置 */
+  SELECT bukrs
+       , LTRIM(prctr,'0') AS prctr
+       , MAX(matkl) AS matkl
+    FROM TGK_FIMA_HISENSE.ODSS990_ZMDGT149
+   WHERE TRIM(bukrs) IS NOT NULL
+   GROUP BY bukrs, LTRIM(prctr,'0')
+)
 SELECT DISTINCT
        CASE WHEN NVL(LTRIM(AW.MATERIAL_CODE),'ZZZZ') <> 'ZZZZ'
             THEN MARA.product_name ELSE AW.MATERIAL_NAME END AS MATERIAL_NAME  --物料描述
@@ -7580,11 +7601,9 @@ SELECT DISTINCT
             THEN MARA.MODEL_CODE ELSE AW.MODEL_CODE END AS MODEL_CODE  --产品型号
      , CASE WHEN NVL(LTRIM(AW.MATERIAL_CODE),'ZZZZ') <> 'ZZZZ'
             THEN MARA.model_name ELSE AW.MODEL_NAME END AS MODEL_NAME  --产品型号
+     /* ALTER BY 20261229 09:51 XIAOYACHAO.EX 物料组改取主数据、营销模式改四级匹配 */
      , CASE WHEN NVL(LTRIM(AW.MATERIAL_CODE),'ZZZZ') <> 'ZZZZ'
-            THEN CASE WHEN AZ.SAP_VERSION IN ('S600','S900') THEN REPLACE(REPLACE(REPLACE(mara.prod_line,'BP',''),'DS',''),'TA','')
-                     ELSE LTRIM(mara.matkl,'0')
-                END
-            ELSE AW.MATERIAL_GROUP_CODE END AS MATERIAL_GROUP_CODE  --物料组
+            THEN MARA.material_group_code ELSE AW.MATERIAL_GROUP_CODE END AS MATERIAL_GROUP_CODE  --物料组
      , CASE WHEN NVL(LTRIM(AW.MATERIAL_CODE),'ZZZZ') <> 'ZZZZ'
             THEN NVL(MARA.miniled_type_code,'ZZZZ') ELSE AW.D_MINILED END AS D_MINILED  --miniled类型
      , CASE WHEN NVL(LTRIM(AW.MATERIAL_CODE),'ZZZZ') <> 'ZZZZ'
@@ -7615,12 +7634,20 @@ SELECT DISTINCT
                       WHEN (AW.COD_AZIENDA = '1180' OR AW.COD_AZIENDA LIKE '12%')
                        AND ecom_map.channel_code_l3 IS NOT NULL
                       THEN ecom_map.channel_code_l3
+                      /* ALTER BY 20261230 SONGYAOHUI.EX 五家公司（2600/1632/2605/2080/2621）公司三级分类取电商BU渠道细分映射的三级，202612 起生效，与 D 表 PRESUM 一致；
+                         业务分类为 OPTY025/042/061/041/040/039（含中国区还原到事业部的 OPTY039/040）不取电商BU，仍按售达方/客户三级 */
+                      WHEN AW.COD_AZIENDA IN ('2600','1632','2605','2080','2621')
+                       AND SUBSTR(P_SCENARIO,0,4)||P_PERIODO >= '202612'
+                       AND NVL(AW.D_OPER_TYPE,'ZZZZ') NOT IN ('OPTY025','OPTY042','OPTY061','OPTY041','OPTY040','OPTY039')
+                       AND ecom_map.channel_code_l3 IS NOT NULL
+                      THEN ecom_map.channel_code_l3
                       ELSE nvl(CUST_INFO_sold.com_3rd_code,CUST_INFO.com_3rd_code)
                   END
             ELSE AW.D_CHANNEL
        END AS D_CHANNEL  --公司三级分类
+     /* ALTER BY 20261229 09:51 XIAOYACHAO.EX 物料组改取主数据、营销模式改四级匹配 */
      , CASE WHEN NVL(LTRIM(AW.CUST_CODE),'ZZZZ') <> 'ZZZZ'
-            THEN NVL(CUST_TRADE_INFO.MARKET_MODE_CODE,'ZZZZ') ELSE AW.D_MODE END AS D_MODE  --营销模式
+            THEN COALESCE(MM1.market_mode_code, MM2.market_mode_code, MM3.market_mode_code, MM4.market_mode_code, 'ZZZZ') ELSE AW.D_MODE END AS D_MODE  --营销模式
      , CASE WHEN NVL(LTRIM(AW.CUST_CODE),'ZZZZ') <> 'ZZZZ'
             THEN NVL(CUST_INFO.channel_small_class_code,'ZZZZ') ELSE AW.D_CNL_C_TYPE END AS D_CNL_C_TYPE  --渠道客户小类
      , CASE WHEN NVL(LTRIM(AW.CUST_CODE),'ZZZZ') <> 'ZZZZ'
@@ -7675,6 +7702,7 @@ SELECT OID
      , COD_AZIENDA
      , CUST_CODE
      , sold_to_code
+     , COD_DEST2 -- 利润中心，营销模式三、四级匹配用 ALTER BY 20261229 09:51 XIAOYACHAO.EX 物料组改取主数据、营销模式改四级匹配
      , MATERIAL_CODE
      , MATERIAL_GROUP_CODE
      -- 物料相关原值字段
@@ -7752,15 +7780,28 @@ LEFT JOIN tgk_fima_hisense.DIM_CUSTOMER_BASE_INFO_DD CUST_INFO_sold
 
 LEFT JOIN TGK_FIMA_HISENSE.DIM_FI_PRODUCT MARA
   ON MARA.matnr = AW.MATERIAL_CODE
-LEFT JOIN tgk_fima_hisense.DIM_CUSTOMER_TRADE_INFO_DD CUST_TRADE_INFO
-  ON LTRIM(KNA1.zkunnr_mdg,'0') = LTRIM(CUST_TRADE_INFO.cust_code,'0')
- AND AW.COD_AZIENDA = CUST_TRADE_INFO.sale_org
- AND CASE WHEN NVL(LTRIM(AW.MATERIAL_GROUP_CODE),'|') = '|' OR AW.MATERIAL_GROUP_CODE = 'ZZZZ'
-           THEN CASE WHEN AZ.SAP_VERSION IN ('S600','S900') THEN REPLACE(REPLACE(REPLACE(mara.prod_line,'BP',''),'DS',''),'TA','')
-                ELSE LTRIM(mara.matkl,'0')
-                END
-           ELSE AW.MATERIAL_GROUP_CODE
-      END  = CUST_TRADE_INFO.material_group_code
+/* ALTER BY 20261229 09:51 XIAOYACHAO.EX 物料组改取主数据、营销模式改四级匹配 */
+LEFT JOIN PC_MATKL_ALL PM_ALL
+  ON PM_ALL.prctr = LTRIM(AW.COD_DEST2,'0')
+LEFT JOIN PC_MATKL_CO PM_CO
+  ON PM_CO.bukrs = AW.COD_AZIENDA
+ AND PM_CO.prctr = LTRIM(AW.COD_DEST2,'0')
+LEFT JOIN MKT_MODE MM1  /* ① 售达方 + 公司 + 物料组 */
+  ON MM1.cust_code = LTRIM(KNA1_sold.zkunnr_mdg,'0')
+ AND MM1.sale_org = AW.COD_AZIENDA
+ AND MM1.material_group_code = CASE WHEN NVL(LTRIM(AW.MATERIAL_CODE),'ZZZZ') <> 'ZZZZ' THEN MARA.material_group_code ELSE AW.MATERIAL_GROUP_CODE END
+LEFT JOIN MKT_MODE MM2  /* ② 客商 + 公司 + 物料组 */
+  ON MM2.cust_code = LTRIM(KNA1.zkunnr_mdg,'0')
+ AND MM2.sale_org = AW.COD_AZIENDA
+ AND MM2.material_group_code = CASE WHEN NVL(LTRIM(AW.MATERIAL_CODE),'ZZZZ') <> 'ZZZZ' THEN MARA.material_group_code ELSE AW.MATERIAL_GROUP_CODE END
+LEFT JOIN MKT_MODE MM3  /* ③ 售达方 + 公司 + 利润中心映射的物料组 */
+  ON MM3.cust_code = LTRIM(KNA1_sold.zkunnr_mdg,'0')
+ AND MM3.sale_org = AW.COD_AZIENDA
+ AND MM3.material_group_code = NVL(PM_ALL.matkl, PM_CO.matkl)
+LEFT JOIN MKT_MODE MM4  /* ④ 客商 + 公司 + 利润中心映射的物料组 */
+  ON MM4.cust_code = LTRIM(KNA1.zkunnr_mdg,'0')
+ AND MM4.sale_org = AW.COD_AZIENDA
+ AND MM4.material_group_code = NVL(PM_ALL.matkl, PM_CO.matkl)
 LEFT JOIN (
   SELECT cust_code AS kunrg
         ,cp_company_code AS COD_AZI_CTP
@@ -7776,7 +7817,9 @@ LEFT JOIN (SELECT ecom_code,MAX(channel_code_l3) AS channel_code_l3,MAX(channel_
              FROM TGK_FIMA_HISENSE.dim_rule_fi_mr_ecom_channel3_mapping
             GROUP BY ecom_code
           ) ecom_map
-ON (AW.COD_AZIENDA = '1180' OR AW.COD_AZIENDA LIKE '12%')
+ON (AW.COD_AZIENDA = '1180' OR AW.COD_AZIENDA LIKE '12%'
+    /* ALTER BY 20261230 SONGYAOHUI.EX 五家公司 202612 起也关联电商BU映射，取值条件见上面 D_CHANNEL 的 CASE */
+    OR (AW.COD_AZIENDA IN ('2600','1632','2605','2080','2621') AND SUBSTR(P_SCENARIO,0,4)||P_PERIODO >= '202612'))
  AND AW.D_ECOM_BU = ecom_map.ecom_code
 ) C
 ON(
@@ -8077,7 +8120,7 @@ USING (
             /* CASE
                 WHEN T0.D_CHANNEL = 'V1' THEN T0.CUST_CODE
             END, */cfg.fin_cust_code,
-      
+
             T0.SOLD_TO_CODE,
             T0.CUST_CODE,
             'ZZZZ'
@@ -8093,7 +8136,7 @@ USING (
             T0.CUST_NAME,
             'ZZZZ'
         ) AS NEW_HB_CUST_NAME,
-    
+
     --20261215FJF_ADD 新增逻辑取数
     DD.crg_cust_group_code AS D_CC_CUSTGRP --商冷客户群
 
@@ -8101,23 +8144,23 @@ USING (
     LEFT JOIN TGK_FIMA_HISENSE.AW_RUL_HBCUST_000001 M
       ON M.D_ONOFFLINE = T0.D_ONOFFLINE
      AND M.D_CHANNEL   = T0.D_CHANNEL
-  
+
   --20261215FJF_ADD 新增逻辑取数
-  LEFT JOIN 
+  LEFT JOIN
   (
     SELECT DISTINCT company_code,src_cust_code,fin_cust_code,fin_cust_name
-    FROM TGK_FIMA_HISENSE.dim_rule_fi_mr_se_cust_reset_rule_cfg 
+    FROM TGK_FIMA_HISENSE.dim_rule_fi_mr_se_cust_reset_rule_cfg
     WHERE level_num = '5'
   )cfg
   ON T0.COD_AZIENDA = cfg.company_code
   AND T0.CUST_CODE = cfg.src_cust_code
-  
+
   --20261215FJF_ADD REV005_STEP_999 二期新增维度特殊处理 新增逻辑取数
-  LEFT JOIN 
+  LEFT JOIN
   (
     SELECT DISTINCT company_code_mdg,cust_sap_code,crg_cust_group_code
     FROM TGK_FIMA_HISENSE.dim_customer_company_info_dd
-  )dd 
+  )dd
   ON T0.COD_AZIENDA = dd.company_code_mdg
   AND T0.CUST_CODE = dd.cust_sap_code
 
