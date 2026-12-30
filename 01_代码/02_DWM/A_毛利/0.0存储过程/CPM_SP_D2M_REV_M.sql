@@ -6,10 +6,10 @@ CREATE OR REPLACE PROCEDURE CPM_SP_D2M_REV_M(P_SCENARIO IN varchar2,
 AS
 
   /***************************************************
-  最后更新时间：20261229 14:11  更新人：SHIQINGFENG.EX
-  上一版本更新时间：20261229 09:25  更新人：XIAOYACHAO.EX
-  本次修改：ALTER BY 20261229 14:11 SHIQINGFENG.EX REV001_STEP_16_2（中国区-渠道分组处理）渠道分组更新范围增加：中国区公司业务分类为OPTY042;REV001_STEP_17-5（品线挂链-产品公司冲销还原）产品公司冲销、还原的管法差异项都置空 
-  上次修改：ALTER BY 20261229 09:25 XIAOYACHAO.EX 【营销模式改四级匹配：客商信息和物料信息补充步，D_MODE 由 客商+物料组 单级匹配改为 ①售达方+物料组 ②客商+物料组 ③售达方+利润中心映射物料组 ④客商+利润中心映射物料组，物料组取主数据 MATERIAL_GROUP_CODE，去掉产品线/matkl 兜底】
+  最后更新时间：20261230 16:55  更新人：SONGYAOHUI.EX
+  上一版本更新时间：20261229 14:11  更新人：SHIQINGFENG.EX
+  本次修改：ALTER BY 20261230 16:55 SONGYAOHUI.EX 公司三级分类：2600/1632/2605/2080/2621 五家公司 202612 起取电商BU渠道细分映射的三级（手工调整补充、客商信息和物料信息补充两处 MERGE），业务分类 OPTY025/042/061/041/040/039 除外
+  上次修改：ALTER BY 20261229 14:11 SHIQINGFENG.EX REV001_STEP_16_2（中国区-渠道分组处理）渠道分组更新范围增加：中国区公司业务分类为OPTY042;REV001_STEP_17-5（品线挂链-产品公司冲销还原）产品公司冲销、还原的管法差异项都置空
 
   名        称：CPM_SP_D2M_REV_M-DWM->DWS
   用        途：DWD->DWM数据抽取
@@ -19,7 +19,8 @@ AS
   特  殊 逻 辑：P_ORG_FLAG标识，1-正常数据抽取，2-调整数据抽取，
 
   版  本 信 息：修改记录最新的放到最上面
-  ALTER BY 20261229 14:11 SHIQINGFENG.EX REV001_STEP_16_2（中国区-渠道分组处理）渠道分组更新范围增加：中国区公司业务分类为OPTY042;REV001_STEP_17-5（品线挂链-产品公司冲销还原）产品公司冲销、还原的管法差异项都置空 
+  ALTER BY 20261230 16:55 SONGYAOHUI.EX 公司三级分类：2600/1632/2605/2080/2621 五家公司 202612 起取电商BU渠道细分映射的三级（手工调整补充、客商信息和物料信息补充两处 MERGE 的 D_CHANNEL 与 ecom_map 关联），业务分类 OPTY025/042/061/041/040/039 除外，与 D 表 PRESUM 一致
+  ALTER BY 20261229 14:11 SHIQINGFENG.EX REV001_STEP_16_2（中国区-渠道分组处理）渠道分组更新范围增加：中国区公司业务分类为OPTY042;REV001_STEP_17-5（品线挂链-产品公司冲销还原）产品公司冲销、还原的管法差异项都置空
   ALTER BY 20261229 09:25 XIAOYACHAO.EX 【营销模式改四级匹配：客商信息和物料信息补充步，D_MODE 由 客商+物料组 单级匹配改为 ①售达方+物料组 ②客商+物料组 ③售达方+利润中心映射物料组 ④客商+利润中心映射物料组，物料组取主数据 MATERIAL_GROUP_CODE，去掉产品线/matkl 兜底】
   ALTER BY 20261229 09:16 XIAOYACHAO.EX 【重写步骤改取主数据物料组：手工调整数据补充、客商信息和物料信息补充两步，物料组由 S600/S900 取 prod_line、其他取 matkl 改为统一取 MATERIAL_GROUP_CODE，并同步重写 MATERIAL_GROUP_NAME】
   ALTER BY 20261228 15:52 SHIQINGFENG.EX ①REV001_STEP_17-10（会员店-产品公司冲销还原）新增【业绩划拨公司 BAC_AZIENDA】取数逻辑---冲销/还原按公司参数转换默认值② REV001_STEP_14(中国区-挂链)限制修改--退货部分自营口径收入、销量也需要处理为0③REV001_STEP_16(中国区-成本字段更新)中国区公司，OPTY025 中国区自营-品线挂链的行需要将成本更新成0（不限制来源）④REV001_STEP_17-7（费用转政策-中国区冲销)、REV001_STEP_17-9（费用转政策-还原至产品公司）管法差异项放空 ⑤REV001_STEP_17-2(中国区小B业务冲销）管法差异项默认：150102003
@@ -5782,6 +5783,13 @@ SELECT distinct
                       WHEN (AW.COD_AZIENDA = '1180' OR AW.COD_AZIENDA LIKE '12%')
                        AND ecom_map.channel_code_l3 IS NOT NULL
                       THEN ecom_map.channel_code_l3
+                      /* ALTER BY 20261230 SONGYAOHUI.EX 五家公司（2600/1632/2605/2080/2621）公司三级分类取电商BU渠道细分映射的三级，202612 起生效，与 D 表 PRESUM 一致；
+                         业务分类为 OPTY025/042/061/041/040/039（含中国区还原到事业部的 OPTY039/040）不取电商BU，仍按售达方/客户三级 */
+                      WHEN AW.COD_AZIENDA IN ('2600','1632','2605','2080','2621')
+                       AND V_YEARMONTH >= '202612'
+                       AND NVL(AW.D_OPER_TYPE,'ZZZZ') NOT IN ('OPTY025','OPTY042','OPTY061','OPTY041','OPTY040','OPTY039')
+                       AND ecom_map.channel_code_l3 IS NOT NULL
+                      THEN ecom_map.channel_code_l3
                       ELSE nvl(CUST_INFO_sold.com_3rd_code,CUST_INFO.com_3rd_code)
                   END
             ELSE AW.D_CHANNEL
@@ -5900,7 +5908,9 @@ LEFT JOIN (SELECT ecom_code,MAX(channel_code_l3) AS channel_code_l3,MAX(channel_
              FROM TGK_FIMA_HISENSE.dim_rule_fi_mr_ecom_channel3_mapping
             GROUP BY ecom_code
           ) ecom_map
-ON (AW.COD_AZIENDA = '1180' OR AW.COD_AZIENDA LIKE '12%')
+ON (AW.COD_AZIENDA = '1180' OR AW.COD_AZIENDA LIKE '12%'
+    /* ALTER BY 20261230 SONGYAOHUI.EX 五家公司 202612 起也关联电商BU映射，取值条件见上面 D_CHANNEL 的 CASE */
+    OR (AW.COD_AZIENDA IN ('2600','1632','2605','2080','2621') AND V_YEARMONTH >= '202612'))
 AND AW.D_ECOM_BU = ecom_map.ecom_code
 ) C
 ON( T.OID = C.OID )
@@ -12432,6 +12442,13 @@ SELECT distinct
                       WHEN (AW.COD_AZIENDA = '1180' OR AW.COD_AZIENDA LIKE '12%')
                        AND ecom_map.channel_code_l3 IS NOT NULL
                       THEN ecom_map.channel_code_l3
+                      /* ALTER BY 20261230 SONGYAOHUI.EX 五家公司（2600/1632/2605/2080/2621）公司三级分类取电商BU渠道细分映射的三级，202612 起生效，与 D 表 PRESUM 一致；
+                         业务分类为 OPTY025/042/061/041/040/039（含中国区还原到事业部的 OPTY039/040）不取电商BU，仍按售达方/客户三级 */
+                      WHEN AW.COD_AZIENDA IN ('2600','1632','2605','2080','2621')
+                       AND V_YEARMONTH >= '202612'
+                       AND NVL(AW.D_OPER_TYPE,'ZZZZ') NOT IN ('OPTY025','OPTY042','OPTY061','OPTY041','OPTY040','OPTY039')
+                       AND ecom_map.channel_code_l3 IS NOT NULL
+                      THEN ecom_map.channel_code_l3
                       ELSE nvl(CUST_INFO_sold.com_3rd_code,CUST_INFO.com_3rd_code)
                   END
             ELSE AW.D_CHANNEL
@@ -12619,7 +12636,9 @@ LEFT JOIN (SELECT ecom_code,MAX(channel_code_l3) AS channel_code_l3,MAX(channel_
              FROM TGK_FIMA_HISENSE.dim_rule_fi_mr_ecom_channel3_mapping
             GROUP BY ecom_code
           ) ecom_map
-ON (AW.COD_AZIENDA = '1180' OR AW.COD_AZIENDA LIKE '12%')
+ON (AW.COD_AZIENDA = '1180' OR AW.COD_AZIENDA LIKE '12%'
+    /* ALTER BY 20261230 SONGYAOHUI.EX 五家公司 202612 起也关联电商BU映射，取值条件见上面 D_CHANNEL 的 CASE */
+    OR (AW.COD_AZIENDA IN ('2600','1632','2605','2080','2621') AND V_YEARMONTH >= '202612'))
 AND AW.D_ECOM_BU = ecom_map.ecom_code
 ) C
 ON(
