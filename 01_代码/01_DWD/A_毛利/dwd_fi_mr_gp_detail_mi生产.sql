@@ -1,11 +1,12 @@
 /* ============================================================
-  最后更新时间：20261229 15:46  更新人：FENGJIANFENG.EX
-  上一版本更新时间：20261222  14:36  更新人：XIAOYACHAO.EX
+  最后更新时间：20261229 17:30  更新人：SHIQINGFENG.EX
+  上一版本更新时间：20261229  15:46  更新人：FENGJIANFENG.EX
    用途：收入成本 GP 三层之 DETAIL 层 —— 逐段取源表原值与编码，写入明细表（发版版）
    作者：LICHENG.EX   日期：2026-11-06
 
    版本信息（最新在最上面）
    ------------------------------------------------------------
+  ALTER BY 20261229 17:30 SHIQINGFENG.EX 段18 源28 ECPX 取消 odsecpx_so/so_item 关联，9 字段直取 odsecpx_cost_detail
   ALTER BY 20261229 15:46 FENGJIANFENG.EX 20261229_FJF_ADD 修改tj_material_code AS material_code取数逻辑
   ALTER BY 20261228 17:22 FENGJIANFENG.EX 段2/段3（源4/源5）新增 shop_code（ZTSO04.LTXT5）/ shop_name（ZTSO04.LTXT4），门店编码与名称直取源表
   ALTER BY 20261223 16:42 SHEXUANXUAN.EX 修正段27收入及折扣金额符号：对源表金额取反，对齐 DETAIL 负收入口径 
@@ -5310,14 +5311,13 @@ FROM b00_base s
    段 18/24 · 源28｜线上销售业务成本-ECPX｜电商成本｜ECPX｜ECPX
    ------------------------------------------------------------
    影响：成本（ECPX 电商成本明细；按电商发票日期单支取数）
-   源表：ods.odsecpx_cost_detail（成本明细）、ods.odsecpx_so + ods.odsecpx_so_item（订单 / 订单行）
+   ALTER BY 20261229 17:30 SHIQINGFENG.EX 取消 odsecpx_so/so_item 关联，段头源表/分层同步，新增 3 个凭证列
+   源表：ods.odsecpx_cost_detail（成本明细）
    分层：
      k_detail     取数范围  invoice_date（电商发票日期）落在本月 → 成本取 cost_total_amount、日期取 invoice_date
                             （20261120 改：原为 bill_status='D' + discount_date 落在本月，成本取 discount_amount；
                               20261124 改：去掉原 ① sap_invoice_date 那一支，只保留本支）
-     k_so_item    取数范围  (产品型号, 外部订单号) 去重后取达人 / 门店
-                            （20261126 新增：so/so_item 限制 is_deleted=0，剔除已删除订单及订单行）
-     P0 b00_base  主表      成本明细 LEFT JOIN 达人门店（mp_spec + 外部订单号）+ 本位币币种
+     P0 b00_base  主表      成本明细 + 本位币币种 + 公司对应业务范围
    注：ECPX 源表金额即为成本口径（cost_total_amount 本身不含税），直接落 cogs_amt；币种按国内 CNY 处理。
    业务范围：business_scope 有值直接对应；为空（NULL / 空串 / 空格）按销售组织取
              dim.dim_rule_fi_mr_BusScope_for_Company 的 bus_range_code_order（业务范围-销售订单）兜底。
@@ -5360,8 +5360,11 @@ INSERT INTO dwd.dwd_fi_mr_gp_detail_mi
    cn_class_mark_name           /* 中国区品类标记描述（源 product_line） */,
    invoice_code                 /* 金税发票号 */,
    influencer_id                /* 达人id */,
-   influencer_name              /* 达人名称（源 so_item.author_name） */,
-   src_block                    /* 数据来源块 */
+   influencer_name              /* 达人名称 */,
+   src_block                    /* 数据来源块 */,
+   bill_cert_id                 /* 开票凭证号 */,
+   bill_cert_item               /* 开票凭证行项目 */,
+   sale_cert_item               /* 销售凭证行项目 */
   )
 WITH
 k_detail AS (
@@ -5378,23 +5381,20 @@ k_detail AS (
          , create_time, sap_vbelf, out_order_code, bill_status, business_scope, sap_invoice_on
          , material_group_name, material_group_code, product_line_code, product_line, profit_center_code
          , sub_channel, sub_channel_code
+         /* ALTER BY 20261229 17:30 SHIQINGFENG.EX 门店/达人/凭证 9 字段直取成本明细，不再关联 k_so_item */
+         , store_code  /* 门店编码 */
+         , store_name  /* 门店名称 */
+         , vbeln       /* 开票凭证 */
+         , posnr       /* 开票凭证行项目 */
+         , sap_so_code /* 销售凭证号 */
+         , aupos       /* 销售凭证行项目 */
+         , belnr       /* 会计凭证号 */
+         , author_id   /* 达人id */
+         , author_name /* 达人名称 */
     FROM ods.odsecpx_cost_detail                              /* ECPX 成本明细 */
     WHERE SUBSTR(REPLACE(invoice_date, '-', ''), 1, 6) = LEFT(@year_month_day, 6)
 ),
-k_so_item AS (
-    -- 达人 / 门店：按 (产品型号, 外部订单号) 去重，避免订单行多次重复放大
-    SELECT DISTINCT so_item.product_model, so.out_order_code
-         , so_item.author_id, so_item.author_name, so.store_code, so.store_name
-    FROM ods.odsecpx_so so                                    /* ECPX 销售订单 */
-    LEFT JOIN ods.odsecpx_so_item so_item                     /* ECPX 订单行 */
-        ON so.order_code = so_item.order_code
-    WHERE (so_item.author_id IS NOT NULL
-       OR so.store_code IS NOT NULL)
-      AND so.is_deleted = 0                                   /* 20261126 新增：订单未删除（门店编码/名称来源） */
-      AND so_item.is_deleted = 0                              /* 20261126 新增：订单行未删除（达人ID/名称来源） */
-),
-
-/* ---------- P0 · 主表：成本明细 + 达人/门店 + 本位币币种 + 公司对应业务范围 ---------- */
+/* ---------- P0 · 主表：成本明细 + 本位币币种 + 公司对应业务范围 ---------- */
 b00_base AS (
     SELECT d.sale_org_code      AS sale_org_code
          , d.customer_code      AS customer_code
@@ -5415,16 +5415,20 @@ b00_base AS (
          , d.profit_center_code AS profit_center_code
          , d.sub_channel        AS sub_channel
          , d.sub_channel_code   AS sub_channel_code
-         , si.author_id         AS author_id
-         , si.author_name       AS author_name
-         , si.store_code        AS store_code
-         , si.store_name        AS store_name
+         /* ALTER BY 20261229 17:30 SHIQINGFENG.EX 门店/达人/凭证字段改透传 k_detail */
+         , d.author_id         AS author_id
+         , d.author_name       AS author_name
+         , d.store_code        AS store_code
+         , d.store_name        AS store_name
          , az.cod_valuta        AS bcy_code
          , bsc.bus_range_code_order AS bus_range_code_map  /* 公司对应业务范围-销售订单（business_scope 为空时兜底） */
+         , d.vbeln             AS vbeln
+         , d.posnr             AS posnr
+         , d.sap_so_code       AS sap_so_code
+         , d.aupos             AS aupos
+         , d.belnr             AS belnr
     FROM k_detail d
-    LEFT JOIN k_so_item si
-        ON  si.product_model  = d.mp_spec
-        AND si.out_order_code = d.out_order_code
+    /* ALTER BY 20261229 17:30 SHIQINGFENG.EX 移除 LEFT JOIN k_so_item，避免订单行关联放大 */
     LEFT JOIN (SELECT cod_azienda, cod_valuta FROM ods.odsfima_azienda) az  /* 公司主数据：本位币币种 */
         ON d.sale_org_code = az.cod_azienda
     /* 公司对应业务范围映射（ALTER BY LICHENG.EX 20261125 16:27 新增）：
@@ -5457,8 +5461,9 @@ SELECT
   , s.material_group_name                    AS material_group_name        /* 物料组名称 */
   , s.bill_dt                                AS bill_dt                    /* 发票日期 */
   , s.create_time                            AS create_dt                  /* 创建日期 */
-  , s.sap_vbelf                              AS sale_cert_id               /* 销售凭证号 */
-  , s.sap_vbelf                              AS acct_cert_id               /* 会计凭证号 */
+  /* ALTER BY 20261229 17:30 SHIQINGFENG.EX 销售/会计凭证号改取 sap_so_code / belnr，并补 3 个开票凭证列 */
+  , s.sap_so_code                            AS sale_cert_id               /* 销售凭证号 */
+  , s.belnr                                  AS acct_cert_id               /* 会计凭证号 */
   , s.out_order_code                         AS ext_order_id               /* 外部订单号 */
   , s.bill_status                            AS bill_status                /* 出具发票状态 */
   , '6401000000'                             AS acct_src_code              /* 原始科目编码 */
@@ -5473,8 +5478,11 @@ SELECT
   , s.product_line                           AS cn_class_mark_name         /* 中国区品类标记描述（源 product_line） */
   , s.sap_invoice_on                         AS invoice_code               /* 金税发票号 */
   , s.author_id                              AS influencer_id              /* 达人id */
-  , s.author_name                            AS influencer_name            /* 达人名称（源 so_item.author_name） */
+  , s.author_name                            AS influencer_name            /* 达人名称 */
   , '源28｜线上销售业务成本-ECPX｜电商成本｜ECPX｜ECPX'           AS src_block                  /* 数据来源块 */
+  , s.vbeln                                  AS bill_cert_id               /* 开票凭证号 */
+  , s.posnr                                  AS bill_cert_item             /* 开票凭证行项目 */
+  , s.aupos                                  AS sale_cert_item             /* 销售凭证行项目 */
 FROM b00_base s
 ;
 
