@@ -7,9 +7,9 @@ CREATE OR REPLACE PROCEDURE CPM_SP_M2M_ARP_BD_M(
   /*******************************************************************************
    *                              存储过程说明
    *-----------------------------------------------------------------------------
-   * 最后更新时间：20261231 11:10
-   * 本次修改：ALTER BY 20261231 11:10 SHIQINGFENG.EX 个别认定未匹配时补生成ZAMOUNT/ZAMOUNT_L2行（分公司范围生成两行，SPID_0为0不补，账龄等标识置空）。
-   * 上次修改：ALTER BY 20261229 17:10 SHIQINGFENG.EX 新增分摊尾差调整，消除分摊前后合计的分位差。
+   * 最后更新时间：20261231 16:56
+   * 本次修改：ALTER BY 20261231 16:56 SHIQINGFENG.EX 个别认定未匹配补行补充ME_AGE_FLAG、IS_REC_ME、MB_AGE_FLAG、IS_REC_MB四个标识，重跑先删本过程上次补行。
+   * 上次修改：ALTER BY 20261231 11:10 SHIQINGFENG.EX 个别认定未匹配时补生成ZAMOUNT/ZAMOUNT_L2行（分公司范围生成两行，SPID_0为0不补，账龄等标识置空）。
    *
    * 过程名称  ：CPM_SP_M2M_ARP_BD_M
    * 功能描述  ：按STEP1坏账计提基数、STEP2坏账计算、STEP3坏账分摊三步加工ARPM02坏账表
@@ -17,6 +17,7 @@ CREATE OR REPLACE PROCEDURE CPM_SP_M2M_ARP_BD_M(
    * 目标表    ：AW_MR9_ARPM02_000001
    *
    * 修改历史：
+   *   ALTER BY 20261231 16:56 SHIQINGFENG.EX 个别认定未匹配补行补充ME_AGE_FLAG、IS_REC_ME、MB_AGE_FLAG、IS_REC_MB四个标识，重跑先删本过程上次补行。
    *   ALTER BY 20261231 11:10 SHIQINGFENG.EX 个别认定未匹配时补生成ZAMOUNT/ZAMOUNT_L2行（分公司范围生成两行，SPID_0为0不补，账龄等标识置空）。
    *   ALTER BY 20261229 17:10 SHIQINGFENG.EX 新增分摊尾差调整，消除分摊前后合计的分位差。
    *   ALTER BY 20261228 11:00 SHIQINGFENG.EX 坏账计提纳入ZAMOUNT_L2分公司口径数据，科目在代码内按管理/分公司口径标识转换后匹配比例（不回写原表）。
@@ -495,9 +496,17 @@ BEGIN
 END;
   /* 个别认定未匹配补行：匹配键在ZAMOUNT/ZAMOUNT_L2中不存在的个别认定(ARP_02_002)行，按个别认定金额补生成目标类别行。
      分公司范围（23%、26%、6701-6745、6801-6889除6847）生成ZAMOUNT与ZAMOUNT_L2两行，其他公司只生成ZAMOUNT；
-     SPID_0为0不补；账龄/重分类等标识置空，业务范围、渠道分组、业务管理单元等维度原样取个别认定行（有则带出，无则空）。 */
+     SPID_0为0不补；账龄标识按科目映射（管理/分公司同值），重分类标识固定为N；
+     重跑先按来源删本过程上次补行，再重新补行；
+     业务范围、渠道分组、业务管理单元等维度原样取个别认定行（有则带出，无则空）。 */
   BEGIN
     /* ALTER BY 20261231 11:10 SHIQINGFENG.EX 新增：个别认定未匹配补生成ZAMOUNT/ZAMOUNT_L2行。 */
+    /* ALTER BY 20261231 16:56 SHIQINGFENG.EX 补行补充ME_AGE_FLAG、IS_REC_ME、MB_AGE_FLAG、IS_REC_MB标识，重跑先删本过程上次补行。 */
+    DELETE FROM AW_MR9_ARPM02_000001 T
+     WHERE T.COD_SCENARIO = V_SCENARIO
+       AND T.COD_PERIODO = V_PERIODO
+       AND T.PROVENIENZA = 'CPM_SP_M2M_ARP_BD_M'
+       AND T.COD_AZIENDA IN (SELECT ELEM FROM SESSION_AZIENDA_LIST WHERE SESSION_ID = V_SESSION_ID);
     INSERT INTO AW_MR9_ARPM02_000001 (
         OID
       , COD_SCENARIO
@@ -516,6 +525,10 @@ END;
       , COUNTRY_CODE
       , COUNTRY_NAME
       , ACCT_SRC_CODE
+      , ME_AGE_FLAG
+      , IS_REC_ME
+      , MB_AGE_FLAG
+      , IS_REC_MB
       , GRP_SCOPE
       , D_CHANNEL
       , D_CHANNEL_BU
@@ -569,6 +582,35 @@ END;
          , A.COUNTRY_CODE
          , A.COUNTRY_NAME
          , A.ACCT_SRC_CODE
+         /* ALTER BY 20261231 16:56 SHIQINGFENG.EX 账龄标识按科目映射（管理/分公司同值），重分类标识置N。 */
+         , CASE A.COD_CONTO
+               WHEN '1122000000' THEN 'AR'
+               WHEN '122101F' THEN 'OR'
+               WHEN '1123000000' THEN 'AS'
+               WHEN '1460000000' THEN 'CA'
+               WHEN '1124001000' THEN 'RF'
+               WHEN '2202000000' THEN 'AP'
+               WHEN '224199F' THEN 'OP'
+               WHEN '2203000000' THEN 'AC'
+               WHEN '2204000000' THEN 'CL'
+               WHEN '1910000A70' THEN 'A9'
+               WHEN '1531000000' THEN 'A10'
+           END AS ME_AGE_FLAG
+         , 'N' AS IS_REC_ME
+         , CASE A.COD_CONTO
+               WHEN '1122000000' THEN 'AR'
+               WHEN '122101F' THEN 'OR'
+               WHEN '1123000000' THEN 'AS'
+               WHEN '1460000000' THEN 'CA'
+               WHEN '1124001000' THEN 'RF'
+               WHEN '2202000000' THEN 'AP'
+               WHEN '224199F' THEN 'OP'
+               WHEN '2203000000' THEN 'AC'
+               WHEN '2204000000' THEN 'CL'
+               WHEN '1910000A70' THEN 'A9'
+               WHEN '1531000000' THEN 'A10'
+           END AS MB_AGE_FLAG
+         , 'N' AS IS_REC_MB
          , A.GRP_SCOPE
          , A.D_CHANNEL
          , A.D_CHANNEL_BU
