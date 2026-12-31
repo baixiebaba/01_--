@@ -7,9 +7,9 @@ CREATE OR REPLACE PROCEDURE CPM_SP_M2M_ARP_BD_M(
   /*******************************************************************************
    *                              存储过程说明
    *-----------------------------------------------------------------------------
-   * 最后更新时间：20261229 17:10
-   * 本次修改：ALTER BY 20261229 17:10 SHIQINGFENG.EX   。
-   * 上次修改：ALTER BY 20261228 11:00 SHIQINGFENG.EX 坏账计提纳入ZAMOUNT_L2分公司口径数据，科目在代码内按管理/分公司口径标识转换后匹配比例（不回写原表）。
+   * 最后更新时间：20261231 11:10
+   * 本次修改：ALTER BY 20261231 11:10 SHIQINGFENG.EX 个别认定未匹配时补生成ZAMOUNT/ZAMOUNT_L2行（分公司范围生成两行，SPID_0为0不补，账龄等标识置空）。
+   * 上次修改：ALTER BY 20261229 17:10 SHIQINGFENG.EX 新增分摊尾差调整，消除分摊前后合计的分位差。
    *
    * 过程名称  ：CPM_SP_M2M_ARP_BD_M
    * 功能描述  ：按STEP1坏账计提基数、STEP2坏账计算、STEP3坏账分摊三步加工ARPM02坏账表
@@ -17,6 +17,7 @@ CREATE OR REPLACE PROCEDURE CPM_SP_M2M_ARP_BD_M(
    * 目标表    ：AW_MR9_ARPM02_000001
    *
    * 修改历史：
+   *   ALTER BY 20261231 11:10 SHIQINGFENG.EX 个别认定未匹配时补生成ZAMOUNT/ZAMOUNT_L2行（分公司范围生成两行，SPID_0为0不补，账龄等标识置空）。
    *   ALTER BY 20261229 17:10 SHIQINGFENG.EX 新增分摊尾差调整，消除分摊前后合计的分位差。
    *   ALTER BY 20261228 11:00 SHIQINGFENG.EX 坏账计提纳入ZAMOUNT_L2分公司口径数据，科目在代码内按管理/分公司口径标识转换后匹配比例（不回写原表）。
    *   ALTER BY 20261221 16:55 ZHOUHONG.EX SELECT * 改为显式字段，逻辑不变。
@@ -492,6 +493,225 @@ BEGIN
      AND COD_CATEGORIA IN ('ZAMOUNT', 'ZAMOUNT_L2')
      AND COD_AZIENDA IN (SELECT ELEM FROM SESSION_AZIENDA_LIST WHERE SESSION_ID = V_SESSION_ID);
 END;
+  /* 个别认定未匹配补行：匹配键在ZAMOUNT/ZAMOUNT_L2中不存在的个别认定(ARP_02_002)行，按个别认定金额补生成目标类别行。
+     分公司范围（23%、26%、6701-6745、6801-6889除6847）生成ZAMOUNT与ZAMOUNT_L2两行，其他公司只生成ZAMOUNT；
+     SPID_0为0不补；账龄/重分类等标识置空，业务范围、渠道分组、业务管理单元等维度原样取个别认定行（有则带出，无则空）。 */
+  BEGIN
+    /* ALTER BY 20261231 11:10 SHIQINGFENG.EX 新增：个别认定未匹配补生成ZAMOUNT/ZAMOUNT_L2行。 */
+    INSERT INTO AW_MR9_ARPM02_000001 (
+        OID
+      , COD_SCENARIO
+      , COD_PERIODO
+      , COD_AZIENDA
+      , COD_CONTO
+      , COD_CATEGORIA
+      , D_ADJ_TYPE
+      , CUST_CODE
+      , CUST_NAME
+      , CUST_HEAD_CODE
+      , CUST_HEAD_NAME
+      , CUST_BRANCH_CODE
+      , CUST_BRANCH_NAME
+      , COD_AZI_CTP
+      , COUNTRY_CODE
+      , COUNTRY_NAME
+      , ACCT_SRC_CODE
+      , GRP_SCOPE
+      , D_CHANNEL
+      , D_CHANNEL_BU
+      , D_CC_CUSTGRP
+      , D_ONOFFLINE
+      , COD_DEST2
+      , COD_DEST3
+      , D_SALE_DEPT
+      , D_TOV_CHAN
+      , NATURE_L1_NAME
+      , NATURE_L2_NAME
+      , NATURE_L3_NAME
+      , TAX_RATE
+      , COD_VALUTA
+      , COD_VALUTA_ORIGINARIA
+      , SPID_0_AMT
+      , SPID_1_AMT
+      , SPID_2_AMT
+      , SPID_3_AMT
+      , SPID_4_AMT
+      , SPID_5_AMT
+      , SPID_6_AMT
+      , SPID_7_AMT
+      , SPID_8_AMT
+      , SPID_9_AMT
+      , SPID_10_AMT
+      , SPID_11_AMT
+      , SPID_12_AMT
+      , SPID_13_AMT
+      , SPID_14_AMT
+      , SPID_15_AMT
+      , PROVENIENZA
+      , EN_VERSION
+      , DATEUPD
+      , USERUPD
+    )
+    SELECT NEWID() AS OID
+         , V_SCENARIO AS COD_SCENARIO
+         , V_PERIODO AS COD_PERIODO
+         , A.COD_AZIENDA
+         , A.COD_CONTO
+         , C.COD_CATEGORIA
+         , NULL AS D_ADJ_TYPE
+         , A.CUST_CODE
+         , A.CUST_NAME
+         , A.CUST_HEAD_CODE
+         , A.CUST_HEAD_NAME
+         , A.CUST_BRANCH_CODE
+         , A.CUST_BRANCH_NAME
+         , A.COD_AZI_CTP
+         , A.COUNTRY_CODE
+         , A.COUNTRY_NAME
+         , A.ACCT_SRC_CODE
+         , A.GRP_SCOPE
+         , A.D_CHANNEL
+         , A.D_CHANNEL_BU
+         , A.D_CC_CUSTGRP
+         , A.D_ONOFFLINE
+         , A.COD_DEST2
+         , A.COD_DEST3
+         , A.D_SALE_DEPT
+         , A.D_TOV_CHAN
+         , A.NATURE_L1_NAME
+         , A.NATURE_L2_NAME
+         , A.NATURE_L3_NAME
+         , A.TAX_RATE
+         , A.COD_VALUTA
+         , A.COD_VALUTA_ORIGINARIA
+         , A.SPID_0_AMT
+         , A.SPID_1_AMT
+         , A.SPID_2_AMT
+         , A.SPID_3_AMT
+         , A.SPID_4_AMT
+         , A.SPID_5_AMT
+         , A.SPID_6_AMT
+         , A.SPID_7_AMT
+         , A.SPID_8_AMT
+         , A.SPID_9_AMT
+         , A.SPID_10_AMT
+         , A.SPID_11_AMT
+         , A.SPID_12_AMT
+         , A.SPID_13_AMT
+         , A.SPID_14_AMT
+         , A.SPID_15_AMT
+         , 'CPM_SP_M2M_ARP_BD_M' AS PROVENIENZA
+         , 0 AS EN_VERSION
+         , SYSDATE AS DATEUPD
+         , SESSION_USER AS USERUPD
+      FROM (
+        /* 同键个别认定行按全部非金额字段分组汇总SPID，避免重复补行。 */
+        SELECT COD_AZIENDA
+             , COD_CONTO
+             , CUST_CODE
+             , CUST_NAME
+             , CUST_HEAD_CODE
+             , CUST_HEAD_NAME
+             , CUST_BRANCH_CODE
+             , CUST_BRANCH_NAME
+             , COD_AZI_CTP
+             , COUNTRY_CODE
+             , COUNTRY_NAME
+             , ACCT_SRC_CODE
+             , GRP_SCOPE
+             , D_CHANNEL
+             , D_CHANNEL_BU
+             , D_CC_CUSTGRP
+             , D_ONOFFLINE
+             , COD_DEST2
+             , COD_DEST3
+             , D_SALE_DEPT
+             , D_TOV_CHAN
+             , NATURE_L1_NAME
+             , NATURE_L2_NAME
+             , NATURE_L3_NAME
+             , TAX_RATE
+             , COD_VALUTA
+             , COD_VALUTA_ORIGINARIA
+             , SUM(NVL(SPID_0_AMT, 0)) AS SPID_0_AMT
+             , SUM(NVL(SPID_1_AMT, 0)) AS SPID_1_AMT
+             , SUM(NVL(SPID_2_AMT, 0)) AS SPID_2_AMT
+             , SUM(NVL(SPID_3_AMT, 0)) AS SPID_3_AMT
+             , SUM(NVL(SPID_4_AMT, 0)) AS SPID_4_AMT
+             , SUM(NVL(SPID_5_AMT, 0)) AS SPID_5_AMT
+             , SUM(NVL(SPID_6_AMT, 0)) AS SPID_6_AMT
+             , SUM(NVL(SPID_7_AMT, 0)) AS SPID_7_AMT
+             , SUM(NVL(SPID_8_AMT, 0)) AS SPID_8_AMT
+             , SUM(NVL(SPID_9_AMT, 0)) AS SPID_9_AMT
+             , SUM(NVL(SPID_10_AMT, 0)) AS SPID_10_AMT
+             , SUM(NVL(SPID_11_AMT, 0)) AS SPID_11_AMT
+             , SUM(NVL(SPID_12_AMT, 0)) AS SPID_12_AMT
+             , SUM(NVL(SPID_13_AMT, 0)) AS SPID_13_AMT
+             , SUM(NVL(SPID_14_AMT, 0)) AS SPID_14_AMT
+             , SUM(NVL(SPID_15_AMT, 0)) AS SPID_15_AMT
+          FROM AW_MR9_ARPM02_000001
+         WHERE COD_SCENARIO = V_SCENARIO
+           AND COD_PERIODO = V_PERIODO
+           AND COD_CATEGORIA = 'ZFAMOUNT'
+           AND D_ADJ_TYPE = 'ARP_02_002'
+           AND COD_AZIENDA IN (
+                 SELECT ELEM
+                   FROM SESSION_AZIENDA_LIST
+                  WHERE SESSION_ID = V_SESSION_ID
+           )
+         GROUP BY COD_AZIENDA
+                , COD_CONTO
+                , CUST_CODE
+                , CUST_NAME
+                , CUST_HEAD_CODE
+                , CUST_HEAD_NAME
+                , CUST_BRANCH_CODE
+                , CUST_BRANCH_NAME
+                , COD_AZI_CTP
+                , COUNTRY_CODE
+                , COUNTRY_NAME
+                , ACCT_SRC_CODE
+                , GRP_SCOPE
+                , D_CHANNEL
+                , D_CHANNEL_BU
+                , D_CC_CUSTGRP
+                , D_ONOFFLINE
+                , COD_DEST2
+                , COD_DEST3
+                , D_SALE_DEPT
+                , D_TOV_CHAN
+                , NATURE_L1_NAME
+                , NATURE_L2_NAME
+                , NATURE_L3_NAME
+                , TAX_RATE
+                , COD_VALUTA
+                , COD_VALUTA_ORIGINARIA
+        HAVING SUM(NVL(SPID_0_AMT, 0)) <> 0
+      ) A
+      CROSS JOIN (
+        SELECT 'ZAMOUNT' AS COD_CATEGORIA FROM DUAL
+        UNION ALL
+        SELECT 'ZAMOUNT_L2' AS COD_CATEGORIA FROM DUAL
+      ) C
+     WHERE (   C.COD_CATEGORIA = 'ZAMOUNT'
+            OR (   C.COD_CATEGORIA = 'ZAMOUNT_L2'
+               AND (   A.COD_AZIENDA LIKE '23%'
+                    OR A.COD_AZIENDA LIKE '26%'
+                    OR A.COD_AZIENDA BETWEEN '6701' AND '6745'
+                    OR (A.COD_AZIENDA BETWEEN '6801' AND '6889' AND A.COD_AZIENDA <> '6847') ) ) )
+       AND NOT EXISTS (
+             SELECT 1
+               FROM AW_MR9_ARPM02_000001 T0
+              WHERE T0.COD_SCENARIO = V_SCENARIO
+                AND T0.COD_PERIODO = V_PERIODO
+                AND T0.COD_AZIENDA = A.COD_AZIENDA
+                AND T0.CUST_CODE = A.CUST_CODE
+                AND NVL(T0.COD_DEST2, '|') = NVL(A.COD_DEST2, '|')
+                AND T0.COD_CONTO = A.COD_CONTO
+                AND NVL(T0.NATURE_L3_NAME, '|') = NVL(A.NATURE_L3_NAME, '|')
+                AND T0.COD_CATEGORIA IN ('ZAMOUNT', 'ZAMOUNT_L2')
+       );
+  END;
   V_HAS_INDIVIDUAL := 0;
 
   /* 判断本批次是否存在个别认定来源，命中即停。 */
