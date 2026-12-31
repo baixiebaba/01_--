@@ -7,9 +7,9 @@ CREATE OR REPLACE PROCEDURE CPM_SP_D2M_ARP_M(
   /*******************************************************************************
    *                              存储过程说明
    *-----------------------------------------------------------------------------
-   * 最后更新时间：20261230 10:35
-   * 本次修改：ALTER BY 20261230 10:35 SHIQINGFENG.EX 各INSERT层维度（D_CHANNEL、D_CHANNEL_BU、D_CC_CUSTGRP、D_ONOFFLINE、COD_DEST2、COD_DEST3、D_SALE_DEPT）为空统一置ZZZZ。
-   * 上次修改：ALTER BY 20261224 18:15 ZHOUHONG.EX 其他应收款利润中心按新旧利润中心映射表BATCH_ID=4转换。
+   * 最后更新时间：20261231 16:45
+   * 本次修改：ALTER BY 20261231 16:45 SHIQINGFENG.EX 出库未开/退货未办明细取消逐行ROUND保留全精度，6515特殊调账改按全精度汇总，合计归零。
+   * 上次修改：ALTER BY 20261230 10:35 SHIQINGFENG.EX 各INSERT层维度（D_CHANNEL、D_CHANNEL_BU、D_CC_CUSTGRP、D_ONOFFLINE、COD_DEST2、COD_DEST3、D_SALE_DEPT）为空统一置ZZZZ。
    *
    * 过程名称  ：CPM_SP_D2M_ARP_M
    * 功能描述  ：DWD->DWM往来账龄数据抽取
@@ -17,6 +17,7 @@ CREATE OR REPLACE PROCEDURE CPM_SP_D2M_ARP_M(
    * 目标表    ：AW_MR9_ARPM01_000001
    *
    * 修改历史：
+   *   ALTER BY 20261231 16:45 SHIQINGFENG.EX 出库未开/退货未办明细取消逐行ROUND保留全精度，6515特殊调账改按全精度汇总，合计归零。
    *   ALTER BY 20261230 10:35 SHIQINGFENG.EX 各INSERT层维度（D_CHANNEL、D_CHANNEL_BU、D_CC_CUSTGRP、D_ONOFFLINE、COD_DEST2、COD_DEST3、D_SALE_DEPT）为空统一置ZZZZ。
    *   ALTER BY 20261224 18:15 ZHOUHONG.EX 其他应收款利润中心按新旧利润中心映射表BATCH_ID=4转换。
    *   ALTER BY 20261223 18:18 ZHOUHONG.EX 雅士高6530本公司节点HQ固定1001计入集团内部，对方侧不享受特例。
@@ -737,15 +738,17 @@ BEGIN
          , M.COD_VALUTA
          /* 底稿自读的历史行同样可能带尾随空格，一并TRIM。 */
          , TRIM(M.COD_VALUTA_ORIGINARIA) AS COD_VALUTA_ORIGINARIA
-         , ROUND(0-M.BCY_REV,2) AS BCY_0_AMT
-         , ROUND(0-M.BCY_REV,2) AS BCY_1_AMT
+         /* ALTER BY 20261231 16:45 SHIQINGFENG.EX 出库退货明细取消逐行ROUND，保留全精度，与6515特殊调账汇总相消。 */
+         , 0-M.BCY_REV AS BCY_0_AMT
+         , 0-M.BCY_REV AS BCY_1_AMT
          , 0 AS BCY_2_AMT, 0 AS BCY_3_AMT, 0 AS BCY_4_AMT
          , 0 AS BCY_5_AMT, 0 AS BCY_6_AMT, 0 AS BCY_7_AMT
          , 0 AS BCY_8_AMT, 0 AS BCY_9_AMT, 0 AS BCY_10_AMT
          , 0 AS BCY_11_AMT, 0 AS BCY_12_AMT, 0 AS BCY_13_AMT
          , 0 AS BCY_14_AMT, 0 AS BCY_15_AMT
-         , ROUND(0-M.ORG_REV,2) AS QCY_0_AMT
-         , ROUND(0-M.ORG_REV,2) AS QCY_1_AMT
+         /* ALTER BY 20261231 16:45 SHIQINGFENG.EX 出库退货明细取消逐行ROUND，保留全精度，与6515特殊调账汇总相消。 */
+         , 0-M.ORG_REV AS QCY_0_AMT
+         , 0-M.ORG_REV AS QCY_1_AMT
          , 0 AS QCY_2_AMT, 0 AS QCY_3_AMT, 0 AS QCY_4_AMT
          , 0 AS QCY_5_AMT, 0 AS QCY_6_AMT, 0 AS QCY_7_AMT
          , 0 AS QCY_8_AMT, 0 AS QCY_9_AMT, 0 AS QCY_10_AMT
@@ -1272,8 +1275,9 @@ BEGIN
                       THEN '190906000'
                     ELSE '190023000'
                   END AS COD_DEST2
-                , ROUND(SUM(NVL(T.BCY_REV, 0)), 2) AS BCY_AMT
-                , ROUND(SUM(NVL(T.ORG_REV, 0)), 2) AS QCY_AMT
+                /* ALTER BY 20261231 16:45 SHIQINGFENG.EX 特殊调账取消ROUND，按全精度汇总与明细相消。 */
+                , SUM(NVL(T.BCY_REV, 0)) AS BCY_AMT
+                , SUM(NVL(T.ORG_REV, 0)) AS QCY_AMT
                 , MAX(T.COD_VALUTA) AS COD_VALUTA
              FROM TGK_FIMA_HISENSE.AW_MR9_REVM01_000001 T
             WHERE T.COD_SCENARIO = V_SCENARIO
@@ -1309,7 +1313,7 @@ BEGIN
                          THEN '190906000'
                        ELSE '190023000'
                      END
-           HAVING ROUND(SUM(NVL(T.BCY_REV, 0)), 2) <> 0
+           HAVING SUM(NVL(T.BCY_REV, 0)) <> 0  /* ALTER BY 20261231 16:45 SHIQINGFENG.EX 与全精度金额口径一致 */
          ) A;
 END;
 
