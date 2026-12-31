@@ -9,9 +9,10 @@ set @year_month_day = '20261101' ;
 /*为确保有分区不会报错，先插入一条数据*/
 --INSERT INTO test.dwd_fi_mr_rev_acct_mi (dt_month) VALUES ('202601');
 /***************************************************
-最后更新时间： 20261218  16:55  更新人：FENGJIANFENG.EX    
-上一版本更新时间：20261218  14:22  更新人：FENGJIANFENG.EX
+最后更新时间： 20261231  11:10  更新人：SHIQINGFENG.EX
+上一版本更新时间：20261218  16:55  更新人：FENGJIANFENG.EX
 
+ALTER BY 20261231 11:10 SHIQINGFENG.EX 平台侧店铺编码档①改取 channel_shop_id；商家系名称随各档取同表 customer_series，不再按编码回店铺维表二次查询
 ALTER BY FENGJIANFENG.EX 20261218  16:55  20261218_FJF_ADD onoffline_code 优先级1 补线下下沉档：template_type='0' 且 policy_category_level2code='ZCLV0103'（线下下沉政策）→ '020_OFF_008'
 ALTER BY FENGJIANFENG.EX 20261218  14:22  20261218_FJF_ADD 商家系编码/名称落码：seller_group_code 两档（① 门店编码 shop_code → 店铺维表 online_shop_code 取 customer_series_code ② 客商编码 cust_code → 店铺维表 cust_code 取 customer_series_code），seller_group_name 按商家系编码回店铺维表 customer_series_code 取 customer_series
 ALTER BY FENGJIANFENG.EX 20261210  18:00  20261210_FJF_ADD CustshopMap 落码：dim.dim_rule_fi_mr_revenuecost_custshopmap 已建，门店编码与平台侧店铺各追加两档兜底——① 直取 ② 公司+售达方 ③ 公司+客商。源表 dwd_mrs_mc_provision_detail_new_hi 无 sold_to_code，售达方取 customer_code_sp（LTRIM 前导 0），在 acct_base 内层 SELECT/GROUP BY 补出内部列 sold_to_code；acct_shop 新增 cs1/cs2 两个 LEFT JOIN，映射子查询用 ROW_NUMBER() 按 LEVEL_NUM 升序（NULL 最末）、ID 兜底取唯一行防扇出；兜底结果落内部列 shop_code_cs，最终投影改回 shop_code（Doris 5.7.99 不支持 s0.* EXCEPT 覆盖同名列）
@@ -701,14 +702,14 @@ acct_shop AS
      ① 直营店铺性质：中国区公司（1180/12**）按中国区品线标识 Z1→官旗、否则品旗；非中国区按统一客户组 T0076→官旗、否则品旗
      ② 门店编码：① 直取政策预提 store_id ② 公司+售达方 → CustshopMap.shop_code
         ③ 公司+客商 → CustshopMap.shop_code；CustshopMap 按 LEVEL_NUM 取优先级最高一行
-     ③ 平台侧店铺：① 门店编码 → 店铺挂链维表 online_shop_code → channel_shop_code/name（del_flag='1'）
+     ③ 平台侧店铺：① 门店编码 → 店铺挂链维表 online_shop_code → channel_shop_id/name（del_flag='1'）
         ② 公司+售达方 → CustshopMap.plat_shop_code/name ③ 公司+客商 → 同上
      ④ 渠道BU：统一客户组 T0076 → D101/中国区；否则公司三级分类 → dim_rule_mrs_mr3_channel_bu_relation.com_3rd_code
      ⑤ 分公司名称：分公司编码为 SI01 时固定「冰箱新疆联销」，其余按 company_code 取映射表 BRANCH_NAME
      ⑥ 商冷客户群：company_code + cust_code → dw.dim_customer_company_info_dd
      ⑦ 商家系编码/名称：① 门店编码 → 店铺维表 online_shop_code 取 customer_series_code ② 客商编码 → 店铺维表 cust_code 取 customer_series_code；
-        名称按商家系编码回店铺维表 customer_series_code 取 customer_series
-     映射子查询除 CustshopMap 按 LEVEL_NUM 取唯一行外，其余均 GROUP BY 取 MAX 防扇出 */
+        名称随编码取同一来源表的 customer_series，不再按编码回店铺维表二次查询
+     映射子查询除 CustshopMap 按 LEVEL_NUM 取唯一行外，其余均取唯一行防扇出 */
   SELECT
     s0.*
     ,COALESCE(NULLIF(TRIM(s0.shop_code), ''), cs1.shop_code, cs2.shop_code) AS shop_code_cs   -- 门店编码（直取 → 公司+售达方 → 公司+客商）
@@ -722,9 +723,11 @@ acct_shop AS
         THEN CASE WHEN s0.cn_class_mark_code = 'Z1' THEN '官旗' ELSE '品旗' END
         ELSE CASE WHEN s0.cust_unity_code = 'T0076' THEN '官旗' ELSE '品旗' END
      END AS direct_shop_name                                  -- 直营店铺性质名称
+    /* ALTER BY 20261231 11:10 SHIQINGFENG.EX 商家系名称随编码取同表 customer_series，不再按编码回店铺维表二次查询 */
     ,COALESCE(sg_shop.customer_series_code, sg_cust.customer_series_code, '') AS seller_group_code   -- 商家系编码（门店 → 店铺维表；客商 → 店铺维表）
-    ,COALESCE(sg_name.customer_series, '') AS seller_group_name                                      -- 商家系名称（商家系编码 → 店铺维表）
-    ,COALESCE(NULLIF(TRIM(plat.channel_shop_code), ''), cs1.plat_shop_code, cs2.plat_shop_code) AS plat_shop_code   -- 平台侧店铺编码（门店挂链 → 公司+售达方 → 公司+客商）
+    ,COALESCE(sg_shop.customer_series, sg_cust.customer_series, '') AS seller_group_name             -- 商家系名称（随编码取同表 customer_series）
+    /* ALTER BY 20261231 11:10 SHIQINGFENG.EX 平台侧店铺编码档①改取 plat.channel_shop_id */
+    ,COALESCE(NULLIF(TRIM(plat.channel_shop_id), ''), cs1.plat_shop_code, cs2.plat_shop_code) AS plat_shop_code   -- 平台侧店铺编码（门店挂链 → 公司+售达方 → 公司+客商）
     ,COALESCE(NULLIF(TRIM(plat.channel_shop_name), ''), cs1.plat_shop_name, cs2.plat_shop_name) AS plat_shop_name   -- 平台侧店铺名称（同上三档）
     ,CASE WHEN s0.cust_unity_code = 'T0076' THEN 'D101'  ELSE bu.channel_bu_code END AS channel_bu_code   -- 渠道BU编码
     ,CASE WHEN s0.cust_unity_code = 'T0076' THEN '中国区' ELSE bu.channel_bu_name END AS channel_bu_name   -- 渠道BU名称
@@ -732,9 +735,9 @@ acct_shop AS
     ,cc.crg_cust_group_code AS cc_cust_group_code              -- 商冷客户群编码
     ,cc.crg_cust_group_name AS cc_cust_group_name              -- 商冷客户群名称
   FROM acct_base s0
-  LEFT JOIN (/* 平台侧店铺：门店编码 → 渠道店铺 */
+  LEFT JOIN (/* ALTER BY 20261231 11:10 SHIQINGFENG.EX 平台侧店铺编码改取 channel_shop_id */
              SELECT TRIM(online_shop_code)                   AS online_shop_code
-                   ,MAX(NULLIF(TRIM(channel_shop_code), '')) AS channel_shop_code
+                   ,MAX(NULLIF(TRIM(channel_shop_id), ''))   AS channel_shop_id
                    ,MAX(NULLIF(TRIM(channel_shop_name), '')) AS channel_shop_name
                FROM dim.dim_mrs_online_shop_dd
               WHERE del_flag = '1'
@@ -819,33 +822,36 @@ acct_shop AS
            ) cc
     ON NULLIF(TRIM(s0.company_code), '') = cc.company_code_mdg
    AND LTRIM(TRIM(s0.cust_code), '0')    = cc.cust_sap_code
-  LEFT JOIN (/* 商家系编码档①：门店编码 → 店铺维表 online_shop_code 取 customer_series_code */
+  LEFT JOIN (/* ALTER BY 20261231 11:10 SHIQINGFENG.EX 商家系编码档①：门店编码 → 店铺维表 online_shop_code 取 customer_series_code 及同表 customer_series */
              SELECT TRIM(online_shop_code)                   AS online_shop_code
                    ,MAX(NULLIF(TRIM(customer_series_code), '')) AS customer_series_code
+                   ,MAX(NULLIF(TRIM(customer_series), ''))   AS customer_series
                FROM dim.dim_mrs_online_shop_dd
               WHERE del_flag = '1'
                 AND NULLIF(TRIM(online_shop_code), '') IS NOT NULL
               GROUP BY TRIM(online_shop_code)
            ) sg_shop
     ON COALESCE(NULLIF(TRIM(s0.shop_code), ''), cs1.shop_code, cs2.shop_code) = sg_shop.online_shop_code
-  LEFT JOIN (/* 商家系编码档②：客商编码 → 店铺维表 cust_code 取 customer_series_code */
-             SELECT TRIM(cust_code)                          AS cust_code
-                   ,MAX(NULLIF(TRIM(customer_series_code), '')) AS customer_series_code
-               FROM dim.dim_mrs_online_shop_dd
-              WHERE del_flag = '1'
-                AND NULLIF(TRIM(cust_code), '') IS NOT NULL
-              GROUP BY TRIM(cust_code)
+  LEFT JOIN (/* ALTER BY 20261231 11:10 SHIQINGFENG.EX 商家系编码档②：客商编码 → 店铺维表 cust_code 取 customer_series_code 及同表 customer_series，
+               一客商对应多个商家系时取编码最大一行 */
+             SELECT cust_code
+                   ,customer_series_code
+                   ,customer_series
+               FROM (
+                 SELECT TRIM(cust_code)                          AS cust_code
+                       ,NULLIF(TRIM(customer_series_code), '')   AS customer_series_code
+                       ,NULLIF(TRIM(customer_series), '')        AS customer_series
+                       ,ROW_NUMBER() OVER (
+                            PARTITION BY TRIM(cust_code)
+                            ORDER BY NULLIF(TRIM(customer_series_code), '') IS NULL, TRIM(customer_series_code) DESC, id
+                        )                                        AS rn
+                   FROM dim.dim_mrs_online_shop_dd
+                  WHERE del_flag = '1'
+                    AND NULLIF(TRIM(cust_code), '') IS NOT NULL
+               ) t
+              WHERE rn = 1
            ) sg_cust
     ON NULLIF(TRIM(s0.cust_code), '') = sg_cust.cust_code
-  LEFT JOIN (/* 商家系名称：商家系编码 → 店铺维表 customer_series_code 取 customer_series */
-             SELECT TRIM(customer_series_code)               AS customer_series_code
-                   ,MAX(NULLIF(TRIM(customer_series), ''))   AS customer_series
-               FROM dim.dim_mrs_online_shop_dd
-              WHERE NULLIF(TRIM(customer_series_code), '') IS NOT NULL
-			  and del_flag = '1'
-              GROUP BY TRIM(customer_series_code)
-           ) sg_name
-    ON COALESCE(sg_shop.customer_series_code, sg_cust.customer_series_code) = sg_name.customer_series_code
 )
 /* ===== 20261126_FJF_ADD 集采政策计提划拨 =====
    ① 原行    row_flag=0：完全保持原取数逻辑
